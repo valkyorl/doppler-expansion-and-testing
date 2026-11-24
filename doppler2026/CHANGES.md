@@ -26,6 +26,53 @@ new assumption, paper departure, or methodology change.
   B(e) can be reordered by floating-point rounding, so the code does not always
   apply its tie-break by link name (`recon/inferred.rank`).
 
+## 2026-11-18: Variants for the sparsification: no link loss, edge overlap
+
+Proposed by the user; the current Doppler and its defaults are unchanged.
+
+- `variants/no_link_loss.py` and `studies/no_link_loss_synthetic10.py`:
+  candidates may not have fewer links than the current topology
+  (`keep_link_count`). First run `first-2026-11-18`, mean over the eight BN1
+  layouts: 20 links kept (current Doppler 16.1); mean stale damage 1.5% (current
+  Doppler 6.8%, static 2.2%). Four layouts never move and two move once or
+  twice, so much of the result is the network staying as it is.
+- `variants/overlap_objective.py` and `studies/overlap_objective_synthetic10.py`:
+  the MILP minimizes |E_t ∩ E'| over the expanded links, no security filter,
+  selection by least overlap, operational limits on. Exploratory check, not a
+  saved run: on all eight layouts every first-epoch candidate drops all 20
+  current links and has 9-15 links; none passes the stretch limit (largest
+  stretch at least 13), and layout 0 did not move in 15 epochs. The 30-epoch
+  study was not run, because it would only repeat the static network.
+- `studies/common.py`: `run_layout_study` accepts defender settings and returns
+  the run folder; `comparison_row` and `compare_with_baseline` write
+  `comparison.csv` and `comparison_averages.csv`.
+- Docs: `variants/README.md`, `studies/README.md`, `results_schema.md`. Tests:
+  `test_d26_studies.py`.
+
+## 2026-11-18: ECMP uses every equal-cost path (D34)
+
+Decided by the user. **Changes existing behaviour:** results of every network
+with more than 3 equal-hop paths for some pair differ from before.
+
+- Cause found: ECMP kept the first 3 equal-hop paths of each pair, in an order
+  that follows the order links are listed in. On synthetic layout 3 that
+  changed the benign traffic scale by 8.2%, and so the results.
+- `model.py`: `RoutingConfig.path_budget` defaults to `None` (no limit; was 3).
+- `routing.py`: each pair's ECMP paths are kept sorted, because a simulated
+  traceroute picks a path by its position in the list. The SMORE methods keep
+  the engine's limit of 3 (`SMORE_PATH_BUDGET`).
+- Check: all 8 layouts, Doppler and churn, 15 epochs, in both link orders give
+  identical epochs, candidates, and transferability.
+- Performance (D34): route computation did not slow noticeably on the current
+  networks, but large or highly meshed networks may be slower. A limit can be
+  set again through `path_budget`, with a stated rule for which paths are kept.
+- Rerun: `studies/sparsification_synthetic10/baseline-2026-11-18`. Doppler,
+  mean over the eight layouts: 20 -> 16.1 links; churn 20 -> 10.1.
+- Docs and comments: `decisions.md` (D34, BN1), `studies/README.md`,
+  `docs/epoch_walkthrough.md`, `candidates.py`, `synthetic.py`. Tests:
+  `test_d26_recon.py`, the documented default. Results from before this change,
+  including section C of `code_paper_discrepancies.md`, used the limit of 3.
+
 ## 2026-11-18: The 10-PoP sparsification baseline (BN1)
 
 Decided by the user: eight layouts of a 10-PoP, average-degree-4 network are
@@ -42,12 +89,11 @@ the reference for comparing fixes to the sparsification.
   links in a different order, and that order can change results. Links are
   now sorted. The stored `synthetic4.gml` and `synthetic15.gml` are not
   rewritten.
-- Run `baseline-2026-11-18`, Doppler, mean over the eight layouts: 20 -> 16.25
-  links; last stale damage 11.0% (static 2.3%). Churn: 20 -> 10.4 links,
-  12.6%. A 15-epoch run with another Python hash seed matched its first 15
-  epochs exactly (`epochs.csv`, `candidates.csv`, timings aside). The run made
-  before the fix is kept as `superseded-unsorted-links-2026-11-18`; layout 3
-  differs between them. Where the order dependence arises is not traced.
+- Under the ECMP limit of 3, a 15-epoch run with another Python hash seed
+  matched the first 15 epochs of the 30-epoch run exactly. Those runs are kept
+  as `superseded-path-limit-3-2026-11-18` (sorted links) and
+  `superseded-unsorted-links-2026-11-18`; layout 3 differs between them, which
+  led to D34 below.
 - Tests: `test_d26_studies.py`; link order in `test_d26_synthetic.py`.
 - Docs: `decisions.md` (BN1), `studies/README.md`, `README.md`,
   `references.md`, `results_schema.md`.

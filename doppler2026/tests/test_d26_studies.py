@@ -1,10 +1,19 @@
 """The study helpers (``studies/common.py``) and the 10-PoP baseline's setup."""
 
+from dataclasses import replace
+
 import pytest
 
-from doppler2026.studies.common import layout_averages, layout_summary
+from doppler2026.controller import ControllerConfig, DefenderConfig, run
+from doppler2026.studies.common import (
+    comparison_row,
+    layout_averages,
+    layout_summary,
+)
 from doppler2026.studies.sparsification_synthetic10 import LAYOUTS
-from doppler2026.synthetic import generate
+from doppler2026.synthetic import SyntheticConfig, generate, write
+from doppler2026.variants import overlap_objective
+from doppler2026.variants.no_link_loss import defender_config
 
 
 def _epoch(epoch, links, added=0, removed=0, loss=None):
@@ -64,3 +73,75 @@ def test_baseline_has_eight_distinct_layouts_of_the_chosen_shape():
     assert all(g.number_of_nodes() == 10 for g in graphs)
     assert all(g.number_of_edges() == 20 for g in graphs)
     assert len({frozenset(map(frozenset, g.edges)) for g in graphs}) == 8
+
+
+def test_comparison_row_reads_csv_values():
+    rows = [
+        {
+            "links": "20",
+            "stale_benign_loss": "",
+            "stale_transferability": "",
+            "transition_added": "0",
+            "transition_removed": "1",
+            "benign_loss_no_attack": "",
+            "transition_worst_benign_loss": "0.5",
+            "transition_always_connected": "False",
+            "current_mlu": "0.5",
+            "current_max_stretch": "1.0",
+        },
+        {
+            "links": "19",
+            "stale_benign_loss": "0.1",
+            "stale_transferability": "inf",
+            "transition_added": "0",
+            "transition_removed": "0",
+            "benign_loss_no_attack": "0.0",
+            "transition_worst_benign_loss": "0.0",
+            "transition_always_connected": "True",
+            "current_mlu": "0.6",
+            "current_max_stretch": "2.0",
+        },
+    ]
+    row = comparison_row("n", "x", rows)
+    assert row["end_links"] == 19 and row["moves"] == 1
+    assert row["mean_stale_loss"] == pytest.approx(0.1)
+    assert row["median_stale_tau"] == float("inf")
+    assert row["max_transition_loss"] == 0.5
+    assert row["disconnecting_transitions"] == 1
+
+
+def test_no_link_loss_changes_only_the_link_count_setting():
+    variant, current = defender_config(), DefenderConfig()
+    assert variant.candidates.keep_link_count
+    assert not current.candidates.keep_link_count
+    assert replace(variant.candidates, keep_link_count=False) == current.candidates
+    assert replace(variant, candidates=current.candidates) == current
+
+
+def test_no_link_loss_never_lowers_the_link_count(tmp_path):
+    write(generate(SyntheticConfig(name="six", nodes=6, mean_degree=3.0)), tmp_path)
+    result = run(
+        ControllerConfig(
+            network="six",
+            topology_dir=str(tmp_path),
+            epochs=4,
+            defender=defender_config(),
+        )
+    )
+    assert {row["links"] for row in result.epochs} == {9}
+    assert all(c["links"] >= 9 for c in result.candidates)
+
+
+def test_overlap_variant_changes_only_its_two_candidate_settings():
+    variant, current = overlap_objective.defender_config(), DefenderConfig()
+    assert variant.candidates.objective == "min_overlap"
+    assert variant.candidates.candidate_set == "expanded"
+    assert overlap_objective.MODE == "churn"
+    assert (
+        replace(
+            variant.candidates,
+            objective=current.candidates.objective,
+            candidate_set=current.candidates.candidate_set,
+        )
+        == current.candidates
+    )

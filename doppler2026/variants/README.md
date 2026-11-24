@@ -40,8 +40,9 @@ runs are unaffected. Replace the function where it is looked up: if
 `controller.operational_check`, not `filters.operational_check`. The
 study's `config.json` should record which variant ran.
 
-If the change is only a new setting, a new optional parameter in the real
-module (default = current behaviour) is simpler than a variant.
+If the change is only a setting, the variant is a `defender_config()` that
+returns the current settings with that setting changed, and the study passes
+it to the controller. The real defaults stay as they are.
 
 ## Promoting or deleting
 
@@ -53,4 +54,7 @@ module (default = current behaviour) is simpler than a variant.
 
 ## Current variants
 
-None.
+| Variant | Proposal | Tested by |
+|---|---|---|
+| `no_link_loss` | Candidates may rewire links but may not reduce how many are active | `studies/no_link_loss_synthetic10.py` |
+| `overlap_objective` | The MILP minimizes edge overlap, with no security filter and selection by least overlap | `studies/overlap_objective_synthetic10.py` |

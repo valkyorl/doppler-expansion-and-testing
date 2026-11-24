@@ -6,17 +6,21 @@ same over several layouts, in parallel, and adds one summary row per layout
 and mode plus the average over layouts. Both write the summaries and the full
 controller output (``docs/results_schema.md``) to
 ``data/results/doppler2026/studies/<study>/<run_id>/``.
+``compare_with_baseline`` sets a variant's run beside a baseline run.
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import dataclasses
 import multiprocessing
+import statistics
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
-from ..controller import ControllerConfig, run
+from ..controller import ControllerConfig, DefenderConfig, run
 from ..results import new_run_dir, write_config, write_csv, write_jsonl
 from ..synthetic import TOPOLOGY_DIR, SyntheticConfig, ensure
 from ..topology import REPO_ROOT
@@ -49,12 +53,18 @@ def _fmt(value) -> str:
     return str(value)
 
 
-def _config(network: SyntheticConfig, epochs: int, mode: str) -> ControllerConfig:
+def _config(
+    network: SyntheticConfig,
+    epochs: int,
+    mode: str,
+    defender: DefenderConfig | None = None,
+) -> ControllerConfig:
     return ControllerConfig(
         network=network.name,
         topology_dir=str(TOPOLOGY_DIR.relative_to(REPO_ROOT)),
         epochs=epochs,
         mode=mode,
+        defender=defender or DefenderConfig(),
     )
 
 
@@ -109,6 +119,85 @@ def layout_averages(rows: Sequence[dict]) -> list[dict]:
     return averages
 
 
+def _number(value) -> float | None:
+    """A result value as a float; empty, ``None``, and NaN become ``None``."""
+    if value is None or value == "":
+        return None
+    number = float(value)
+    return None if number != number else number
+
+
+def comparison_row(network: str, config: str, epochs: Sequence[dict]) -> dict:
+    """One layout under one configuration, from its ``epochs.csv`` rows.
+
+    Damage and τ cover the epochs with an attack. ``mean_stale_loss`` weights
+    those epochs equally. No-attack loss is benign loss without any attack;
+    transition loss is the worst intermediate state of any transition.
+    """
+
+    def values(key: str) -> list[float]:
+        found = (_number(row.get(key)) for row in epochs)
+        return [v for v in found if v is not None]
+
+    links = values("links")
+    losses = values("stale_benign_loss")
+    taus = values("stale_transferability")
+    added, removed = values("transition_added"), values("transition_removed")
+    return {
+        "network": network,
+        "mode": config,
+        "end_links": links[-1],
+        "lowest_links": min(links),
+        "moves": sum(a + r > 0 for a, r in zip(added, removed, strict=True)),
+        "mean_stale_loss": statistics.fmean(losses) if losses else None,
+        "max_stale_loss": max(losses, default=None),
+        "median_stale_tau": statistics.median(taus) if taus else None,
+        "max_no_attack_loss": max(values("benign_loss_no_attack"), default=None),
+        "max_transition_loss": max(
+            values("transition_worst_benign_loss"), default=None
+        ),
+        "max_mlu": max(values("current_mlu")),
+        "max_stretch": max(values("current_max_stretch")),
+        "disconnecting_transitions": sum(
+            str(row.get("transition_always_connected")) == "False" for row in epochs
+        ),
+    }
+
+
+def _epoch_rows(run_dir: Path) -> dict[tuple[str, str], list[dict]]:
+    with open(run_dir / "epochs.csv", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    grouped: dict[tuple[str, str], list[dict]] = {}
+    for row in rows:
+        grouped.setdefault((row["network"], row["mode"]), []).append(row)
+    return grouped
+
+
+def compare_with_baseline(run_dir: Path, baseline_dir: Path, name: str) -> None:
+    """Write a variant's Doppler run beside the baseline's three modes.
+
+    The baseline is cut to the variant's number of epochs, so a short run is
+    compared with the same epochs of the reference.
+    """
+    variant = _epoch_rows(run_dir)
+    baseline = _epoch_rows(baseline_dir)
+    epochs = max(int(row["epoch"]) for rows in variant.values() for row in rows) + 1
+    labels = {"static": "static", "doppler": "doppler_current", "churn": "churn"}
+    rows = []
+    for (network, _mode), own in variant.items():
+        for mode, label in labels.items():
+            reference = baseline[(network, mode)]
+            cut = [row for row in reference if int(row["epoch"]) < epochs]
+            rows.append(comparison_row(network, label, cut))
+        rows.append(comparison_row(network, name, own))
+    averages = layout_averages(rows)
+    write_csv(run_dir, "comparison.csv", rows)
+    write_csv(run_dir, "comparison_averages.csv", averages)
+    print("== comparison, average over layouts", flush=True)
+    for average in averages:
+        print("  ".join(f"{k}={_fmt(v)}" for k, v in average.items()), flush=True)
+
+
 def run_layout_study(
     study: str,
     networks: Sequence[SyntheticConfig],
@@ -116,10 +205,13 @@ def run_layout_study(
     modes: Sequence[str],
     description: str,
     jobs: int = 6,
-) -> None:
+    defender: DefenderConfig | None = None,
+) -> Path:
     """Command-line entry point of a study over several network layouts.
 
     Each run is its own process, so results do not depend on ``--jobs``.
+    ``defender`` replaces the default Doppler settings (for a variant). Returns
+    the run folder.
     """
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--run-id")
@@ -129,7 +221,9 @@ def run_layout_study(
 
     for network in networks:
         ensure(network)
-    configs = [_config(n, args.epochs, mode) for n in networks for mode in modes]
+    configs = [
+        _config(n, args.epochs, mode, defender) for n in networks for mode in modes
+    ]
     run_dir = new_run_dir(f"studies/{study}", args.run_id)
     write_config(
         run_dir,
@@ -173,6 +267,7 @@ def run_layout_study(
     write_csv(run_dir, "transferability.csv", transfers)
     write_jsonl(run_dir, "transitions.jsonl", transitions)
     print(run_dir)
+    return run_dir
 
 
 def run_study(
