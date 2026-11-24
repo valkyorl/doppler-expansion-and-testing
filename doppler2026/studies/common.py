@@ -1,9 +1,10 @@
-"""Shared runners for the sparsification studies on synthetic networks.
+"""Shared runners for the studies.
 
 ``run_study`` runs the controller (§4.14) on one synthetic network in several
 modes and prints one summary line per epoch. ``run_layout_study`` does the
-same over several layouts, in parallel, and adds one summary row per layout
-and mode plus the average over layouts. Both write the summaries and the full
+same over several networks (synthetic layouts or Topology Zoo networks by
+name), in parallel, and adds one summary row per network and mode plus the
+average over networks. Both write the summaries and the full
 controller output (``docs/results_schema.md``) to
 ``data/results/doppler2026/studies/<study>/<run_id>/``.
 ``compare_with_baseline`` sets a variant's run beside a baseline run.
@@ -54,14 +55,16 @@ def _fmt(value) -> str:
 
 
 def _config(
-    network: SyntheticConfig,
+    network: SyntheticConfig | str,
     epochs: int,
     mode: str,
     defender: DefenderConfig | None = None,
 ) -> ControllerConfig:
+    """A synthetic network from ``topologies/``, or a Topology Zoo network by name."""
+    synthetic = isinstance(network, SyntheticConfig)
     return ControllerConfig(
-        network=network.name,
-        topology_dir=str(TOPOLOGY_DIR.relative_to(REPO_ROOT)),
+        network=network.name if synthetic else network,
+        topology_dir=str(TOPOLOGY_DIR.relative_to(REPO_ROOT)) if synthetic else None,
         epochs=epochs,
         mode=mode,
         defender=defender or DefenderConfig(),
@@ -200,14 +203,16 @@ def compare_with_baseline(run_dir: Path, baseline_dir: Path, name: str) -> None:
 
 def run_layout_study(
     study: str,
-    networks: Sequence[SyntheticConfig],
+    networks: Sequence[SyntheticConfig | str],
     epochs: int,
     modes: Sequence[str],
     description: str,
     jobs: int = 6,
     defender: DefenderConfig | None = None,
 ) -> Path:
-    """Command-line entry point of a study over several network layouts.
+    """Command-line entry point of a study over several networks.
+
+    ``networks`` are synthetic layouts or Topology Zoo network names.
 
     Each run is its own process, so results do not depend on ``--jobs``.
     ``defender`` replaces the default Doppler settings (for a variant). Returns
@@ -220,7 +225,8 @@ def run_layout_study(
     args = parser.parse_args()
 
     for network in networks:
-        ensure(network)
+        if isinstance(network, SyntheticConfig):
+            ensure(network)
     configs = [
         _config(n, args.epochs, mode, defender) for n in networks for mode in modes
     ]
@@ -229,7 +235,10 @@ def run_layout_study(
         run_dir,
         {
             "study": study,
-            "networks": [dataclasses.asdict(n) for n in networks],
+            "networks": [
+                dataclasses.asdict(n) if isinstance(n, SyntheticConfig) else n
+                for n in networks
+            ],
             "runs": [dataclasses.asdict(c) for c in configs],
         },
     )

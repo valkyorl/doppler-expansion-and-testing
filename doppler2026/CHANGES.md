@@ -26,6 +26,34 @@ new assumption, paper departure, or methodology change.
   B(e) can be reordered by floating-point rounding, so the code does not always
   apply its tie-break by link name (`recon/inferred.rank`).
 
+## 2026-11-24: Capacity labels in the Topology Zoo files recorded correctly
+
+- `docs/decisions.md` I6 and the `topology.py` docstring said the Topology Zoo
+  files give no capacity information. They have no numeric capacity, but sprint,
+  ANS, and CRL label every link "45 Mbps DS-3", and bellCanada labels its links
+  as fiber routes. The code ignores these labels (unchanged); the entry now
+  says so and why it does not change results (one capacity per network). No
+  behaviour change.
+
+## 2026-11-24: New baselines on the original networks
+
+Requested by the user: a reference run under the current code, since results
+recorded earlier predate D10/D30 (lag 2, Eq. 19 history) and D34 (no ECMP path
+limit).
+
+- `studies/baseline_original.py`: sprint, ANS, CRL, bellCanada, surfNet;
+  static, Doppler, churn; 10 epochs (the v0 setup); defaults otherwise. Run
+  `baseline-2026-11-24`.
+  Result: Doppler moves 4 times on sprint (18 -> 16 links) and ANS (25 -> 21),
+  and never on CRL, bellCanada, or surfNet, where every candidate removes
+  links only and none reaches T(G') <= 0.5 (best 1.00, 0.56, 0.87). One churn
+  epoch (bellCanada, epoch 9) hit the 60 s solver budget with 43 of 50
+  candidates; every other pool filled.
+- `studies/common.py`: `run_layout_study` also takes Topology Zoo network
+  names (loaded from `data/graphs/gml`); synthetic layouts work as before.
+  Test in `test_d26_studies.py`.
+- `studies/README.md`: index row.
+
 ## 2026-11-24: Back to the original networks; one synthetic network kept
 
 Decided by the user: the synthetic networks lack the details of the real

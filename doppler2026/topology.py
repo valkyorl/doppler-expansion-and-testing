@@ -2,9 +2,11 @@
 
 The topologies in ``data/graphs/gml/`` come from the Internet Topology Zoo
 (``docs/references.md``). They give PoP locations (latitude/longitude) and
-links, but no usable link capacities, so every link gets ``default_capacity``
-unless the edge already carries a numeric ``capacity`` attribute. The rest of
-the repository uses 100 Gbps the same way.
+links, but no numeric link capacities: some files label links in text (for
+example "45 Mbps DS-3"), which is ignored. Every link gets
+``default_capacity`` unless the edge already carries a numeric ``capacity``
+attribute (decision I6). The rest of the repository uses 100 Gbps the same
+way.
 
 Graphs returned here are undirected ``networkx.Graph`` objects with string
 node names. Routing code converts them to directed graphs when needed

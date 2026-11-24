@@ -27,6 +27,7 @@ Conventions:
 
 | Study | Question | Added | Runs |
 |---|---|---|---|
+| `baseline_original` | **The reference on the original networks.** What do Doppler, static, and churn do on sprint, ANS, CRL, bellCanada, and surfNet under the current code (lag 2, Eq. 19 history, ECMP without a path limit)? 10 epochs, as in v0 | 2026-11-24 | `baseline-2026-11-24` |
 | `base_synthetic10` | Does the current code run end to end and reconfigure as expected on a small network? A check of basic behaviour, not a research result | 2026-11-24 | `check-2026-11-24` (identical to layout 6 of the BN1 baseline run, all three modes) |
 
 Removed 2026-11-24 (user: the synthetic networks lack the details of the real

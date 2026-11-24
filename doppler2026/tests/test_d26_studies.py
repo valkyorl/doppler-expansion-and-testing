@@ -145,3 +145,12 @@ def test_overlap_variant_changes_only_its_two_candidate_settings():
         )
         == current.candidates
     )
+
+
+def test_original_networks_load_from_the_topology_zoo_folder():
+    from doppler2026.studies.common import _config
+
+    config = _config("ANS", 3, "static")
+    assert config.network == "ANS" and config.topology_dir is None
+    synthetic = _config(SyntheticConfig(), 3, "doppler")
+    assert synthetic.topology_dir == "doppler2026/topologies"
