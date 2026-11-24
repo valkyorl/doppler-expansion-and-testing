@@ -14,8 +14,8 @@ from doppler2026.topology import great_circle_km, load_topology
 def test_default_network_has_the_chosen_shape():
     config = SyntheticConfig()
     graph = generate(config)
-    assert graph.number_of_nodes() == 15
-    assert graph.number_of_edges() == 45  # mean degree 6
+    assert graph.number_of_nodes() == 10
+    assert graph.number_of_edges() == 20  # mean degree 4
     assert nx.is_connected(graph) and not nx.has_bridges(graph)
     assert min(d for _, d in graph.degree()) >= 2  # 2 nearest first
     lengths = [great_circle_km(graph, u, v) for u, v in graph.edges]
@@ -55,12 +55,6 @@ def test_written_file_loads_like_a_topology_zoo_network(tmp_path):
 def test_too_few_links_for_the_nearest_rule_is_refused():
     with pytest.raises(ValueError, match="nearest"):
         generate(SyntheticConfig(nodes=10, mean_degree=1.0))
-
-
-def test_four_pop_study_network_links_every_pair():
-    graph = generate(SyntheticConfig(name="synthetic4", nodes=4, mean_degree=3.0))
-    assert graph.number_of_edges() == 6
-    assert all(d == 3 for _, d in graph.degree())
 
 
 def test_link_order_does_not_depend_on_the_hash_seed():

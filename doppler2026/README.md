@@ -13,8 +13,9 @@ draft paper is listed in `docs/code_paper_discrepancies.md`; open issues
 
 **Defaults since 2026-11-10: baseline BL1** (`docs/decisions.md`): the
 sparsifying Phase 4 settings (no spare transponders, no link floor, security
-filter = τ only), for studying the sparsification on synthetic networks
-(`studies/`).
+filter = τ only). Since 2026-11-24 the sparsification and the other open
+issues are studied on the original networks; one synthetic network,
+`synthetic10`, is kept for checking basic behaviour.
 
 **Versions.** This folder holds the current version only. Version zero
 (2026-11-04: the first end-to-end implementation, its configs, its results
@@ -117,8 +118,8 @@ pip install --no-deps GraphRicciCurvature==0.6.1
 
 ### Practical notes
 
-- **Run time.** A Doppler epoch takes seconds on the 4-PoP synthetic
-  network, 3-30 s on sprint and ANS, and 75-150 s on bellCanada and
+- **Run time.** A Doppler epoch takes a few seconds on `synthetic10`,
+  3-30 s on sprint and ANS, and 75-150 s on bellCanada and
   surfNet, mostly in the security filter (a re-measured attacker plus damage
   simulations per candidate).
 - **One seed.** Every run so far uses one seed: exactly reproducible, but
@@ -183,11 +184,8 @@ same results exactly (timings aside).
 ### Studies
 
 ```bash
-python -m doppler2026.studies.sparsification_synthetic10   # the baseline: 8 layouts x 3 modes, 30 epochs
-python -m doppler2026.studies.sparsification_synthetic10 --epochs 15 --run-id try1   # quicker, for iterating
-python -m doppler2026.studies.sparsification_synthetic4    # 30 epochs x 3 modes, under a minute
-python -m doppler2026.studies.sparsification_synthetic15   # 30 epochs x 3 modes, about 6 minutes
-python -m doppler2026.synthetic --nodes 15 --seed 0          # (re)write a synthetic network
+python -m doppler2026.studies.base_synthetic10   # basic behaviour: 30 epochs x 3 modes, a few minutes
+python -m doppler2026.synthetic                    # (re)write synthetic10.gml
 ```
 
 Each study states its question and setup in its docstring; the index is

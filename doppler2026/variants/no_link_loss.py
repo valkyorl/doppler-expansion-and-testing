@@ -16,7 +16,8 @@ applies to the topologies Doppler selects. During a transition some links may
 be down briefly, because a transponder must be freed before it is reused (D31).
 
 Departure from the paper: none new beyond A7, the same constraint (Eq. 11 only
-bounds links from above). Tested by ``studies/no_link_loss_synthetic10.py``.
+bounds links from above). Its study on the synthetic layouts was removed on
+2026-11-24 (git history); it can be run on the original networks.
 """
 
 from __future__ import annotations

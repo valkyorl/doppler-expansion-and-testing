@@ -21,7 +21,7 @@ Generator (chosen by the user, 2026-11-10):
 
 Every link gets ``capacity`` (bit/s), as for the Topology Zoo networks (I6).
 
-    python -m doppler2026.synthetic            # writes synthetic15.gml
+    python -m doppler2026.synthetic            # writes synthetic10.gml
 """
 
 from __future__ import annotations
@@ -47,9 +47,9 @@ MAX_DRAWS = 1000
 
 @dataclass(frozen=True)
 class SyntheticConfig:
-    name: str = "synthetic15"
-    nodes: int = 15
-    mean_degree: float = 6.0
+    name: str = "synthetic10"
+    nodes: int = 10
+    mean_degree: float = 4.0
     """Average links per PoP; the network has nodes * mean_degree / 2 links."""
     nearest_first: int = 2
     """Each PoP is first linked to this many nearest PoPs."""
@@ -58,7 +58,9 @@ class SyntheticConfig:
     center: tuple[float, float] = (41.5, -90.0)
     """Latitude and longitude of the square's center."""
     capacity: float = DEFAULT_CAPACITY
-    seed: int = 0
+    seed: int = 6
+    """The defaults give ``synthetic10``, the network kept for testing basic
+    behaviour (user, 2026-11-24; layout 6 of the retired BN1 baseline)."""
 
     @property
     def links(self) -> int:

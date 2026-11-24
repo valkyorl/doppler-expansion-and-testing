@@ -56,5 +56,5 @@ it to the controller. The real defaults stay as they are.
 
 | Variant | Proposal | Tested by |
 |---|---|---|
-| `no_link_loss` | Candidates may rewire links but may not reduce how many are active | `studies/no_link_loss_synthetic10.py` |
-| `overlap_objective` | The MILP minimizes edge overlap, with no security filter and selection by least overlap | `studies/overlap_objective_synthetic10.py` |
+| `no_link_loss` | Candidates may rewire links but may not reduce how many are active | No study now; tested on the synthetic BN1 layouts until 2026-11-24 (git history) |
+| `overlap_objective` | The MILP minimizes edge overlap, with no security filter and selection by least overlap | No study now; on the synthetic BN1 layouts no candidate passed the stretch limit |

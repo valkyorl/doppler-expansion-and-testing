@@ -10,8 +10,8 @@ from doppler2026.studies.common import (
     layout_averages,
     layout_summary,
 )
-from doppler2026.studies.sparsification_synthetic10 import LAYOUTS
-from doppler2026.synthetic import SyntheticConfig, generate, write
+from doppler2026.synthetic import SyntheticConfig, ensure, generate, write
+from doppler2026.topology import load_topology
 from doppler2026.variants import overlap_objective
 from doppler2026.variants.no_link_loss import defender_config
 
@@ -67,12 +67,12 @@ def test_layout_averages_are_per_mode_and_skip_missing_values():
     assert averages["static"]["layouts"] == 1
 
 
-def test_baseline_has_eight_distinct_layouts_of_the_chosen_shape():
-    assert [c.seed for c in LAYOUTS] == list(range(8))
-    graphs = [generate(c) for c in LAYOUTS]
-    assert all(g.number_of_nodes() == 10 for g in graphs)
-    assert all(g.number_of_edges() == 20 for g in graphs)
-    assert len({frozenset(map(frozenset, g.edges)) for g in graphs}) == 8
+def test_stored_base_network_matches_its_generator_settings():
+    config = SyntheticConfig()
+    path = ensure(config)  # refuses a stored file that differs
+    graph = load_topology(config.name, gml_dir=path.parent)
+    assert path.name == "synthetic10.gml"
+    assert graph.number_of_nodes() == 10 and graph.number_of_edges() == 20
 
 
 def test_comparison_row_reads_csv_values():

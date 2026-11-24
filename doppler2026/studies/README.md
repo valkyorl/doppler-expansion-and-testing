@@ -27,8 +27,11 @@ Conventions:
 
 | Study | Question | Added | Runs |
 |---|---|---|---|
-| `sparsification_synthetic4` | Does the baseline Doppler make a fully linked 4-PoP network sparser, and what happens to τ, MLU, stretch, and the stale attack's damage? | 2026-11-10 | `baseline-2026-11-10` (L = 1, history with G_t); `lag2-2026-11-10` (L = 2, Eq. 19 history) |
-| `sparsification_synthetic15` | Does the baseline Doppler make a dense 15-PoP synthetic network sparser, and how do τ, MLU, and stretch change as it does? | 2026-11-10 | `baseline-2026-11-10` (L = 1, history with G_t) |
-| `sparsification_synthetic10` | **The baseline (BN1).** How far does Doppler make a 10-PoP network sparser across eight layouts, and what happens to the stale attack's damage, MLU, and stretch? | 2026-11-18 | `baseline-2026-11-18` (the reference: no ECMP path limit, D34); `superseded-path-limit-3-2026-11-18` and `superseded-unsorted-links-2026-11-18` (with the old limit of 3, in sorted and unsorted link order; kept to show the effect) |
-| `no_link_loss_synthetic10` | Does forbidding link loss stop Doppler sparsifying on the BN1 layouts, and at what cost? | 2026-11-18 | `first-2026-11-18` |
-| `overlap_objective_synthetic10` | How does an edge-overlap objective with no security filter compare with current Doppler on the BN1 layouts? | 2026-11-18 | none: in a first check no candidate passed the stretch limit, so it was not run |
+| `base_synthetic10` | Does the current code run end to end and reconfigure as expected on a small network? A check of basic behaviour, not a research result | 2026-11-24 | `check-2026-11-24` (identical to layout 6 of the BN1 baseline run, all three modes) |
+
+Removed 2026-11-24 (user: the synthetic networks lack the details of the real
+networks, and the work moves back to those): `sparsification_synthetic4`,
+`sparsification_synthetic15`, `sparsification_synthetic10` (baseline BN1),
+`no_link_loss_synthetic10`, and `overlap_objective_synthetic10`. The scripts
+are in git history up to commit `54a1ead`; their results stay in
+`data/results/doppler2026/studies/`.

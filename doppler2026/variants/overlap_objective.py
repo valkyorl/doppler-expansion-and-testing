@@ -17,7 +17,8 @@ Change, using existing settings only:
 
 This is not a reproduction of the older code, whose flow model, capacity limits,
 and control loop differ. It departs from the paper's design on purpose: T(G') is
-not used. Tested by ``studies/overlap_objective_synthetic10.py``.
+not used. Its study on the synthetic layouts was removed on 2026-11-24 (git
+history): there, no candidate passed the stretch limit.
 """
 
 from __future__ import annotations

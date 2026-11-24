@@ -26,6 +26,33 @@ new assumption, paper departure, or methodology change.
   B(e) can be reordered by floating-point rounding, so the code does not always
   apply its tie-break by link name (`recon/inferred.rank`).
 
+## 2026-11-24: Back to the original networks; one synthetic network kept
+
+Decided by the user: the synthetic networks lack the details of the real
+networks, so the sparsification and other issues are studied on the original
+networks again. Baseline BN1 is retired (`decisions.md`).
+
+- `topologies/`: `synthetic10_s6.gml` renamed `synthetic10.gml` (its graph
+  name updated; links unchanged). Layout 6 was chosen because Doppler moves on
+  it throughout a run, so the move, transition, and history code is
+  exercised. Removed: `synthetic4.gml`, `synthetic15.gml`, and the other seven
+  `synthetic10_s*.gml`.
+- `synthetic.py`: `SyntheticConfig` defaults now give `synthetic10` (10 PoPs,
+  average degree 4, seed 6; was the 15-PoP network).
+- `studies/`: removed `sparsification_synthetic4.py`,
+  `sparsification_synthetic15.py`, `sparsification_synthetic10.py`,
+  `no_link_loss_synthetic10.py`, `overlap_objective_synthetic10.py` (in git
+  history up to `54a1ead`; results stay in `data/`). New
+  `base_synthetic10.py`: static, Doppler, and churn for 30 epochs on
+  `synthetic10`, a check of basic behaviour. `common.py` is unchanged; its
+  multi-network runner and comparison helpers are kept for the original
+  networks.
+- `variants/`: both variants kept, with no study for now.
+- Tests: the generator's default shape, a check that the stored
+  `synthetic10.gml` matches its settings; the 8-layout and 4-PoP tests removed.
+- Docs: `README.md`, `studies/README.md`, `variants/README.md`,
+  `decisions.md` (BN1 retired), `references.md`.
+
 ## 2026-11-18: Variants for the sparsification: no link loss, edge overlap
 
 Proposed by the user; the current Doppler and its defaults are unchanged.
