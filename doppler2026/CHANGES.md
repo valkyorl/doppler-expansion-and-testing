@@ -26,6 +26,90 @@ new assumption, paper departure, or methodology change.
   B(e) can be reordered by floating-point rounding, so the code does not always
   apply its tie-break by link name (`recon/inferred.rank`).
 
+## 2026-11-24: Stretch slack with spares and no link loss
+
+Requested by the user: `stretch_slack` (1,000 km for every network) on top of
+`one_spare` and `no_link_loss`.
+
+- `studies/stretch_slack_one_spare_no_link_loss_original.py`: Doppler and
+  constrained churn on the five networks, 10 epochs. Run `first-2026-11-24`.
+  Result: Doppler moves 2.2 times on average (spares + no link loss without
+  slack: 2.8), mean stale damage 6.0% (5.9%); CRL moves for the first time
+  (2 moves, 7.9% against 9.8% static); surfNet passes the stretch filter with
+  every candidate but still has no safe one; the largest stretch Doppler used
+  rose to 11.3 on bellCanada (mean stretch at most 1.11). Took 26 minutes.
+- `figures/table_run_summary.py`: its title, and the run in the default list.
+- `studies/README.md`, `variants/README.md`.
+
+## 2026-11-24: Stretch slack option and variant
+
+Requested by the user (option B of the stretch discussion).
+
+- `filters.py`: `OperationalConfig.s_slack` (default 0). A demand passes the
+  stretch check when l(P') <= S_max x l(P⁰) + s_slack, in the stretch metric's
+  unit. With 0 this is Eq. 17 as before; reported stretch is still the ratio.
+  Additive: no behaviour change by default.
+- `variants/stretch_slack.py`: the current settings with a slack
+  (`SLACK_KM = 500` by default). A departure from Eq. 17's form when used.
+- Analysis (throwaway, not a saved run): of the Doppler candidates rejected for
+  stretch, the share a slack would admit depends on network size. With 500 km:
+  surfNet 100%, ANS 16-40%, bellCanada 18-23%, CRL 2-15%, sprint 1-13% (ranges
+  over the baseline and the spares + no-link-loss runs).
+- Test in `test_d26_studies.py`; `variants/README.md`.
+
+## 2026-11-24: One summary table per run
+
+Requested by the user: the same table for the baseline and for each variant,
+titled by variant, instead of a single comparison table.
+
+- `figures/table_run_summary.py`: per network, static mean damage, Doppler
+  links, moves, and mean damage, churn links and mean damage, plus an average
+  row. Doppler and churn come from the run (constrained, for a variant); static
+  comes from the baseline, cut to the run's epochs. Writes
+  `figures/out/summary_<study>_<run_id>.md` and `.tex`. Checked: the baseline's
+  table matches the numbers reported for `baseline-2026-11-24`. Test in
+  `test_d26_studies.py`.
+
+## 2026-11-24: Churn under each variant's constraints
+
+Requested by the user: each variant run now also runs churn under the same
+constraints, so Doppler and churn are compared on equal terms; the
+unconstrained churn from the baseline stays as a reference row.
+
+- `studies/common.py`: `compare_with_baseline` accepts a variant run in several
+  modes; rows are `static`, `doppler_current`, `churn_current` (baseline), then
+  `<mode>_<variant>` (for example `churn_no_link_loss`). Earlier comparisons
+  labelled the baseline churn `churn` and the variant's Doppler by the variant
+  name alone. Test in `test_d26_studies.py`.
+- `studies/no_link_loss_original.py`, `one_spare_original.py`,
+  `one_spare_no_link_loss_original.py`: run `doppler` and `churn`. Runs
+  `with-churn-2026-11-24`. The Doppler-only `first-2026-11-24` runs of
+  `no_link_loss` and `one_spare` are kept; the first combined run was stopped
+  before it produced results and removed.
+- Results (average over the five networks, 10 epochs; tables from
+  `figures/table_run_summary.py`): Doppler moves / mean stale damage: current
+  1.6 / 6.0%; `no_link_loss` 0.6 / 7.0%; `one_spare` 2.6 / 6.1%;
+  `one_spare` + `no_link_loss` 2.8 / 5.9% (static 5.3%). Churn under the same
+  constraints: 9.3% (current), 5.6%, 7.7%, 4.9%. `no_link_loss` hit the 60 s
+  solver budget on CRL, bellCanada, and surfNet in every epoch; the combined
+  variant only in 5 surfNet churn epochs; `one_spare` never.
+
+## 2026-11-24: Variants on the original networks: no link loss, one spare
+
+Requested by the user; the current Doppler and its defaults are unchanged.
+
+- `studies/no_link_loss_original.py`: `no_link_loss` against
+  `baseline-2026-11-24`. Run `first-2026-11-24`: sprint, CRL, and surfNet never
+  move; ANS moves once (stale damage then 10.9% against 2.9% static);
+  bellCanada twice (6.0% against 5.6%). On CRL, bellCanada, and surfNet the
+  constrained MILP hit the 60 s budget in every epoch (14-38 candidates
+  instead of 50), so those pools depend on machine load.
+- `variants/one_spare.py`: one spare transponder at every PoP (v0's setting,
+  removals allowed). Studies `one_spare_original.py` and
+  `one_spare_no_link_loss_original.py` (with `no_link_loss`).
+- Tests: `test_d26_studies.py`. Docs: `studies/README.md`,
+  `variants/README.md`.
+
 ## 2026-11-24: Capacity labels in the Topology Zoo files recorded correctly
 
 - `docs/decisions.md` I6 and the `topology.py` docstring said the Topology Zoo

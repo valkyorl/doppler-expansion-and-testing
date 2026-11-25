@@ -28,6 +28,10 @@ Conventions:
 | Study | Question | Added | Runs |
 |---|---|---|---|
 | `baseline_original` | **The reference on the original networks.** What do Doppler, static, and churn do on sprint, ANS, CRL, bellCanada, and surfNet under the current code (lag 2, Eq. 19 history, ECMP without a path limit)? 10 epochs, as in v0 | 2026-11-24 | `baseline-2026-11-24` |
+| `no_link_loss_original` | Does forbidding link loss stop Doppler sparsifying on the original networks, and at what cost? Compared with `baseline_original` | 2026-11-24 | `with-churn-2026-11-24` (Doppler and constrained churn); `first-2026-11-24` (Doppler only) |
+| `one_spare_original` | Does one spare transponder per PoP stop Doppler sparsifying on the original networks? | 2026-11-24 | `with-churn-2026-11-24` (Doppler and constrained churn); `first-2026-11-24` (Doppler only) |
+| `one_spare_no_link_loss_original` | One spare per PoP plus no net link loss, on the original networks | 2026-11-24 | `with-churn-2026-11-24` (Doppler and constrained churn) |
+| `stretch_slack_one_spare_no_link_loss_original` | One spare per PoP, no net link loss, and 1,000 km of stretch slack, on the original networks | 2026-11-24 | `first-2026-11-24` (Doppler and constrained churn) |
 | `base_synthetic10` | Does the current code run end to end and reconfigure as expected on a small network? A check of basic behaviour, not a research result | 2026-11-24 | `check-2026-11-24` (identical to layout 6 of the BN1 baseline run, all three modes) |
 
 Removed 2026-11-24 (user: the synthetic networks lack the details of the real

@@ -11,7 +11,9 @@ by default), so each candidate is re-checked with that routing (PLAN §4,
   ``require_two_edge_connected`` is set.
 - Maximum link utilization (Eq. 16, D5): the highest offered utilization
   under the network's routing is at most U_max.
-- Path stretch (Eq. 17, D19): for every demand, l(P') / l(P⁰) <= S_max,
+- Path stretch (Eq. 17, D19): for every demand, l(P') <= S_max x l(P⁰) +
+  slack, which is Eq. 17's l(P') / l(P⁰) <= S_max when ``s_slack`` is 0 (the
+  default). A slack is an option for the ``stretch_slack`` variant;
   where P' is its route on the candidate and P⁰ its route on the original
   topology G_0 (so stretch cannot creep up over epochs). l is the
   great-circle length in km along the path (``stretch_metric="km"``) or
@@ -46,12 +48,19 @@ class OperationalConfig:
     (still reported). Default 3 (D5, revised 2026-11-03 from 1.5, open issue
     O4): at 1.5 almost no candidate passed, because removing a short link
     sends its traffic on a detour many times as long."""
+    s_slack: float = 0.0
+    """Additive allowance in the stretch metric's unit (km by default): a
+    demand passes when l(P') <= s_max x l(P⁰) + s_slack. 0 is Eq. 17 exactly;
+    a positive value is a departure from it, used by the ``stretch_slack``
+    variant."""
     stretch_metric: str = "km"
     require_two_edge_connected: bool = False
 
     def __post_init__(self) -> None:
         if self.stretch_metric not in STRETCH_METRICS:
             raise ValueError(f"stretch_metric must be one of {STRETCH_METRICS}")
+        if self.s_slack < 0:
+            raise ValueError("s_slack must be non-negative")
 
 
 @dataclass(frozen=True)
@@ -147,18 +156,22 @@ def operational_check(
     if mlu > config.u_max:
         reasons.append("mlu")
 
-    stretches = {
+    lengths = {
         pair: longest_route(candidate, routes[pair], config.stretch_metric)
-        / reference.lengths[pair]
         for pair in demands
         if routes.get(pair) and reference.lengths.get(pair)
     }
+    stretches = {pair: lengths[pair] / reference.lengths[pair] for pair in lengths}
     max_stretch = max(stretches.values(), default=1.0)
     weight = sum(demands[p] for p in stretches)
     mean_stretch = (
         sum(demands[p] * s for p, s in stretches.items()) / weight if weight else 1.0
     )
-    if config.s_max is not None and max_stretch > config.s_max:
+    # Reported stretch stays the ratio; the check adds the slack, if any.
+    if config.s_max is not None and any(
+        lengths[pair] > config.s_max * reference.lengths[pair] + config.s_slack
+        for pair in lengths
+    ):
         reasons.append("stretch")
 
     return OperationalResult(

@@ -56,5 +56,7 @@ it to the controller. The real defaults stay as they are.
 
 | Variant | Proposal | Tested by |
 |---|---|---|
-| `no_link_loss` | Candidates may rewire links but may not reduce how many are active | No study now; tested on the synthetic BN1 layouts until 2026-11-24 (git history) |
+| `no_link_loss` | Candidates may rewire links but may not reduce how many are active | `studies/no_link_loss_original.py` (earlier on the synthetic BN1 layouts, git history) |
 | `overlap_objective` | The MILP minimizes edge overlap, with no security filter and selection by least overlap | No study now; on the synthetic BN1 layouts no candidate passed the stretch limit |
+| `one_spare` | One spare transponder at every PoP; removals still allowed | `studies/one_spare_original.py`, and with `no_link_loss` `studies/one_spare_no_link_loss_original.py` |
+| `stretch_slack` | Stretch limit with an additive allowance: l(P') <= S_max x l(P⁰) + slack (km) | With `one_spare` and `no_link_loss`, 1,000 km: `studies/stretch_slack_one_spare_no_link_loss_original.py` |

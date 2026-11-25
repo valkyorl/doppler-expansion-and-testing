@@ -53,6 +53,7 @@ compare against the current Doppler go in `variants/` and are ephemeral.
 | `studies/` | Small research studies, one script each; index in `studies/README.md` | research tool |
 | `variants/` | Ephemeral proposed changes to Doppler, compared against the current version by a study; see `variants/README.md` | research tool |
 | `figures/fig_controller_stale_damage.py` | Stale-plan damage per epoch: static, Doppler, churn | §4.2 G1 |
+| `figures/table_run_summary.py` | One table per study run (baseline or variant): static, Doppler, and churn per network, with an average row | research tool |
 
 A minimal example, from the repository root:
 

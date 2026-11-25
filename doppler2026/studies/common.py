@@ -177,22 +177,31 @@ def _epoch_rows(run_dir: Path) -> dict[tuple[str, str], list[dict]]:
 
 
 def compare_with_baseline(run_dir: Path, baseline_dir: Path, name: str) -> None:
-    """Write a variant's Doppler run beside the baseline's three modes.
+    """Write a variant's run beside the baseline's three modes.
 
-    The baseline is cut to the variant's number of epochs, so a short run is
-    compared with the same epochs of the reference.
+    Per network: ``static``, ``doppler_current``, and ``churn_current`` from the
+    baseline, then one row per mode the variant ran in, labelled
+    ``<mode>_<name>`` (for example ``churn_no_link_loss``: churn under the
+    variant's constraints). The baseline is cut to the variant's number of
+    epochs, so a short run is compared with the same epochs of the reference.
     """
     variant = _epoch_rows(run_dir)
     baseline = _epoch_rows(baseline_dir)
     epochs = max(int(row["epoch"]) for rows in variant.values() for row in rows) + 1
-    labels = {"static": "static", "doppler": "doppler_current", "churn": "churn"}
+    labels = {
+        "static": "static",
+        "doppler": "doppler_current",
+        "churn": "churn_current",
+    }
     rows = []
-    for (network, _mode), own in variant.items():
+    for network in dict.fromkeys(network for network, _ in variant):
         for mode, label in labels.items():
             reference = baseline[(network, mode)]
             cut = [row for row in reference if int(row["epoch"]) < epochs]
             rows.append(comparison_row(network, label, cut))
-        rows.append(comparison_row(network, name, own))
+        for (other, mode), own in variant.items():
+            if other == network:
+                rows.append(comparison_row(network, f"{mode}_{name}", own))
     averages = layout_averages(rows)
     write_csv(run_dir, "comparison.csv", rows)
     write_csv(run_dir, "comparison_averages.csv", averages)

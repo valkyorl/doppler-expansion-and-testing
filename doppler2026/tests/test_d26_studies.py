@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+import networkx as nx
 import pytest
 
 from doppler2026.controller import ControllerConfig, DefenderConfig, run
@@ -12,7 +13,7 @@ from doppler2026.studies.common import (
 )
 from doppler2026.synthetic import SyntheticConfig, ensure, generate, write
 from doppler2026.topology import load_topology
-from doppler2026.variants import overlap_objective
+from doppler2026.variants import no_link_loss, one_spare, overlap_objective
 from doppler2026.variants.no_link_loss import defender_config
 
 
@@ -154,3 +155,134 @@ def test_original_networks_load_from_the_topology_zoo_folder():
     assert config.network == "ANS" and config.topology_dir is None
     synthetic = _config(SyntheticConfig(), 3, "doppler")
     assert synthetic.topology_dir == "doppler2026/topologies"
+
+
+def test_one_spare_gives_every_pop_one_extra_transponder():
+    from doppler2026 import candidates as cand
+    from doppler2026.topology import load_topology
+
+    variant = one_spare.defender_config()
+    graph = load_topology("synthetic10", gml_dir=ensure(SyntheticConfig()).parent)
+    txp = cand.transponders(graph, variant.candidates)
+    assert all(txp[v] == graph.degree(v) + 1 for v in graph)
+    combined = no_link_loss.defender_config(variant)
+    assert combined.candidates.keep_link_count
+    assert combined.candidates.spare_transponders == 1
+
+
+def test_compare_with_baseline_labels_each_mode_of_the_variant(tmp_path):
+    import csv
+
+    from doppler2026.results import write_csv
+    from doppler2026.studies.common import compare_with_baseline
+
+    def rows(network, mode):
+        return [
+            {
+                "network": network,
+                "mode": mode,
+                "epoch": e,
+                "links": 5,
+                "transition_added": 0,
+                "transition_removed": 0,
+                "current_mlu": 0.5,
+                "current_max_stretch": 1.0,
+            }
+            for e in range(3)
+        ]
+
+    baseline, variant = tmp_path / "baseline", tmp_path / "variant"
+    baseline.mkdir()
+    variant.mkdir()
+    write_csv(
+        baseline,
+        "epochs.csv",
+        rows("n", "static") + rows("n", "doppler") + rows("n", "churn"),
+    )
+    write_csv(variant, "epochs.csv", rows("n", "doppler")[:2] + rows("n", "churn")[:2])
+    compare_with_baseline(variant, baseline, "x")
+    with open(variant / "comparison.csv", newline="") as handle:
+        labels = [row["mode"] for row in csv.DictReader(handle)]
+    assert labels == [
+        "static",
+        "doppler_current",
+        "churn_current",
+        "doppler_x",
+        "churn_x",
+    ]
+
+
+def test_run_summary_takes_static_from_the_baseline_when_missing(tmp_path):
+    from doppler2026.figures.table_run_summary import summary_table
+    from doppler2026.results import write_csv
+
+    def rows(mode, links, loss):
+        return [
+            {
+                "network": "ANS",
+                "mode": mode,
+                "epoch": e,
+                "links": links[e],
+                "transition_added": 0,
+                "transition_removed": int(links[e + 1] < links[e]) if e < 3 else 0,
+                "stale_benign_loss": "" if e < 2 else loss,
+                "current_mlu": 0.5,
+                "current_max_stretch": 1.0,
+            }
+            for e in range(4)
+        ]
+
+    baseline, variant = tmp_path / "b", tmp_path / "v"
+    baseline.mkdir()
+    variant.mkdir()
+    write_csv(baseline, "epochs.csv", rows("static", [5, 5, 5, 5, 5], 0.02))
+    write_csv(
+        variant,
+        "epochs.csv",
+        rows("doppler", [5, 4, 3, 4, 4], 0.1) + rows("churn", [5, 5, 5, 5, 5], 0.3),
+    )
+    table = summary_table(variant, baseline)
+    first = table.iloc[0]
+    assert first["Static mean damage"] == "2.0%"
+    assert first["Doppler links"] == "5 → 4 (lowest 3)"
+    assert first["Doppler moves"] == "2"
+    assert first["Churn links"] == "5 → 5"
+    assert table.iloc[-1]["Network"] == "Average"
+
+
+def test_stretch_slack_admits_short_detours_only():
+    from doppler2026.filters import (
+        OperationalConfig,
+        operational_check,
+        reference_lengths,
+    )
+    from doppler2026.model import RoutingConfig
+    from doppler2026.variants import stretch_slack
+
+    # Three PoPs on a line, 10 km apart; demand only between a and b.
+    graph = nx.Graph()
+    for name, lon in (("a", 0.0), ("b", 0.09), ("c", 0.18)):
+        graph.add_node(name, Latitude=0.0, Longitude=lon)
+    graph.add_edge("a", "b", capacity=100.0)
+    graph.add_edge("b", "c", capacity=100.0)
+    graph.add_edge("a", "c", capacity=100.0)
+    demand = {("a", "b"): 1.0}
+    routing = RoutingConfig()
+    reference = reference_lengths(graph, demand, routing, "km")
+    detour = graph.copy()
+    detour.remove_edge("a", "b")  # a -> c -> b: about 30 km instead of 10
+    strict = operational_check(detour, demand, reference, routing, OperationalConfig())
+    assert strict.max_stretch == pytest.approx(3.0, rel=0.01)  # reported as a ratio
+    tight = OperationalConfig(s_max=2.0)
+    assert (
+        "stretch"
+        in operational_check(detour, demand, reference, routing, tight).reasons
+    )
+    loose = OperationalConfig(s_max=2.0, s_slack=15.0)
+    assert (
+        "stretch"
+        not in operational_check(detour, demand, reference, routing, loose).reasons
+    )
+    variant = stretch_slack.defender_config(slack_km=250.0)
+    assert variant.operational.s_slack == 250.0
+    assert replace(variant.operational, s_slack=0.0) == DefenderConfig().operational
