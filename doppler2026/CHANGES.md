@@ -5,6 +5,43 @@ outside this folder, gets an entry here: what changed, why, and which issue it
 addresses. Newest entries first. Changes up to version zero (2026-11-04) are
 in the v0 change log, `doppler2026/archive/v0/CHANGES.md` in the git tag `v0`.
 
+## 2026-12-08: Candidate topologies drawn on the map
+
+Requested by the user, to look at surfNet's epoch-1 candidates in detail.
+Analysis only: no Doppler behaviour changed.
+
+- `figures/fig_candidate_graphs.py`: for one network and epoch of a run, the
+  topology in force and every candidate that reached the security filter, on
+  the map: links colored by benign utilization, attack traffic as orange bands,
+  the target link ringed, added links dashed, removed links dotted. Each
+  candidate shows the old (history) plan and the fresh re-measured plan side by
+  side, ranked by T(G'), with an `index.md`. Plans and damage are recomputed
+  with the run's settings and seeds, and the script stops if a recomputed T
+  differs from the stored one. Supported only for epochs before Doppler's
+  first move (the history topologies are then the original one).
+- Output for `one_spare_no_link_loss_original/with-churn-2026-11-24`, surfNet,
+  epoch 1: `figures/out/candidates_..._surfNet_e1/` (46 candidates; every T
+  matched).
+- `README.md`: listed.
+
+## 2026-12-08: Epoch-by-epoch diagnostics of Doppler's candidates
+
+Requested by the user, as the first experiment on why Doppler gets stuck.
+Analysis only: no Doppler behaviour changed, and no new assumption, paper
+departure, or methodology change.
+
+- `figures/fig_epoch_diagnostics.py`: for one study run (default: `one_spare` +
+  `no_link_loss`, `with-churn-2026-11-24`), a figure with one column per
+  network: what happened to each epoch's candidates (safe, failed τ, rejected
+  for stretch, other), every T(G') that reached the security filter against
+  τ_max with the selected candidate ringed, and the running and fresh attack's
+  damage. A Markdown table per network adds, for the best candidate of each
+  epoch, the history plan that set its T split into the old plan's damage and
+  a fresh plan's damage. Writes `figures/out/epochs_<study>_<run_id>.pdf`,
+  `.png`, `.md`. Colors: reference palette slots 1-4 (the palette validator
+  could not run here: Node.js is not installed).
+- `README.md`: listed.
+
 ## 2026-11-18: Hand-run walkthrough of the epoch loop and project flow diagram
 
 At the user's request, documentation only; no code or results changed, and no

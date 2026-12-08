@@ -54,6 +54,8 @@ compare against the current Doppler go in `variants/` and are ephemeral.
 | `variants/` | Ephemeral proposed changes to Doppler, compared against the current version by a study; see `variants/README.md` | research tool |
 | `figures/fig_controller_stale_damage.py` | Stale-plan damage per epoch: static, Doppler, churn | §4.2 G1 |
 | `figures/table_run_summary.py` | One table per study run (baseline or variant): static, Doppler, and churn per network, with an average row | research tool |
+| `figures/fig_epoch_diagnostics.py` | Epoch by epoch for one run: candidate fates, every T(G') against τ_max, running and fresh attack damage, and a table splitting the best T into old-plan and fresh-plan damage | research tool |
+| `figures/fig_candidate_graphs.py` | One epoch's candidates drawn on the map: benign utilization, old and fresh attack traffic, target link, added and removed links | research tool |
 
 A minimal example, from the repository root:
 
