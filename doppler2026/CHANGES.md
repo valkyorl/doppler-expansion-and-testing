@@ -5,6 +5,74 @@ outside this folder, gets an entry here: what changed, why, and which issue it
 addresses. Newest entries first. Changes up to version zero (2026-11-04) are
 in the v0 change log, `doppler2026/archive/v0/CHANGES.md` in the git tag `v0`.
 
+## 2026-12-08: Figures and tables read studies that are still running
+
+Requested by the user, because one network (probably surfNet) of the oracle τ
+study ran for hours: results should be viewable without waiting for every run.
+No change to Doppler or to any result; output for finished runs is identical.
+
+- `studies/common.py`: `run_files(run_dir, name)` returns the combined file
+  when it exists, else the copies under `runs/*/`; `run_progress(run_dir)`
+  gives a note such as "partial: 4 of 5 runs finished" from `status.json`.
+  `_epoch_rows` (used by `compare_with_baseline` and the summary table) reads
+  through `run_files`.
+- `figures/common.py`: `read_run_csv(run_dir, name)` joins those files.
+- `figures/fig_epoch_diagnostics.py`, `figures/fig_candidate_graphs.py`: read
+  through `read_run_csv`; the diagnostics title notes a partial run.
+- `figures/table_run_summary.py`: a mode that has not finished reads
+  "(running)"; the average row covers only networks where every mode has
+  finished, is labelled "Average (n finished)", and the caption says so.
+- Test in `test_d26_studies.py`.
+- Only studies run with per-run writing (below) can be read early; the oracle
+  τ study started before it and still writes everything at the end.
+
+## 2026-12-08: Multi-network studies write each run as it finishes
+
+Requested by the user, so results of short runs are available before long ones
+finish and survive an interrupted study.
+
+- `studies/common.py`: `run_layout_study` writes each finished run to
+  `runs/<network>_<mode>/` (`epochs.csv`, `candidates.csv`,
+  `transferability.csv`, `transitions.jsonl`, `summary.csv`) and keeps
+  `status.json` (number of runs, finished runs with times, `complete`). The
+  combined files are still written at the end, in the configured order, so
+  they are the same as before whatever order the runs finish in.
+- `docs/results_schema.md`. Test in `test_d26_studies.py`.
+- Studies already running when this changed keep the old behaviour.
+
+## 2026-12-08: Oracle-against-oracle τ as a variant
+
+Requested by the user: compute τ between the benign-aware oracle's old plan and
+its fresh plan on the candidate, so the heuristic attacker's target choice no
+longer drives T(G').
+
+- `security.py`: `SecurityConfig.history_mechanism` (`"traceroute"`, default,
+  or `"oracle_benign"`), `defender_history_plan`, and an oracle rule in
+  `fresh_plan_like` (it now also receives the benign demand and damage
+  settings). Additive: the default behaves as before.
+- `controller.py`: the defender's history entry uses `defender_history_plan`
+  when `history_mechanism` is not traceroute; the attack that runs each epoch
+  is still the traceroute attacker's plan.
+- `variants/oracle_history.py` and
+  `studies/oracle_history_one_spare_no_link_loss_original.py` (with `one_spare`
+  and `no_link_loss`, Doppler and churn, five networks, 10 epochs).
+  `figures/table_run_summary.py`: its title.
+- Departures for this variant: D7 (history plans from the oracle) and I18 (the
+  defender models a different attacker from the one that attacks).
+- Tests in `test_d26_studies.py`.
+
+## 2026-12-08: τ against the oracles, recorded next to the traceroute τ
+
+Requested by the user, to see how much of Doppler's stalling comes from the
+attacker used in τ's denominator (O3 option e uses the traceroute attacker; the
+benign-aware oracle, D15, was τ's reference before 2026-11-03).
+
+- `studies/oracle_tau_original.py`: `one_spare` + `no_link_loss` in Doppler mode
+  on the five networks, 10 epochs, with `SecurityConfig.oracle_comparisons` on.
+  This only records `oracle_benign_ratio` and `oracle_ratio` in
+  `transferability.csv`; Doppler's decisions are unchanged. Run
+  `first-2026-12-08`.
+
 ## 2026-12-08: Candidate topologies drawn on the map
 
 Requested by the user, to look at surfNet's epoch-1 candidates in detail.

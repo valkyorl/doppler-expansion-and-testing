@@ -21,7 +21,8 @@ means even a fresh attacker does little, which also keeps τ high.
 
 Reads ``epochs.csv``, ``candidates.csv``, and ``transferability.csv`` of a run
 (rule 6 in ``CLAUDE.md``) and writes ``out/epochs_<study>_<run_id>.pdf``,
-``.png``, and ``.md``.
+``.png``, and ``.md``. A study that is still running is drawn from the
+networks that have finished, and the title says so.
 
     python -m doppler2026.figures.fig_epoch_diagnostics [RUN ...]
 
@@ -38,7 +39,17 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 from ..results import RESULTS_ROOT
-from .common import INK, MUTED, OUT_DIR, SURFACE, networks_in, save, style
+from ..studies.common import run_progress
+from .common import (
+    INK,
+    MUTED,
+    OUT_DIR,
+    SURFACE,
+    networks_in,
+    read_run_csv,
+    save,
+    style,
+)
 from .table_run_summary import LABELS
 
 DEFAULT_RUN = (
@@ -70,9 +81,9 @@ def _fate(row: pd.Series) -> str:
 
 
 def _load(run_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    epochs = pd.read_csv(run_dir / "epochs.csv")
-    candidates = pd.read_csv(run_dir / "candidates.csv")
-    transfers = pd.read_csv(run_dir / "transferability.csv", low_memory=False)
+    epochs = read_run_csv(run_dir, "epochs.csv")
+    candidates = read_run_csv(run_dir, "candidates.csv")
+    transfers = read_run_csv(run_dir, "transferability.csv", low_memory=False)
     epochs = epochs[epochs["mode"] == "doppler"]
     candidates = candidates[candidates["mode"] == "doppler"].copy()
     transfers = transfers[
@@ -266,9 +277,17 @@ def main() -> None:
     args = parser.parse_args()
     for run_dir in args.runs or [DEFAULT_RUN]:
         study = json.loads((run_dir / "config.json").read_text())["config"]["study"]
-        title = f"{LABELS.get(study, study)}: Doppler epoch by epoch ({run_dir.name})"
+        progress = run_progress(run_dir)
+        title = (
+            f"{LABELS.get(study, study)}: Doppler epoch by epoch ({run_dir.name}"
+            + (f"; {progress}" if progress else "")
+            + ")"
+        )
         epochs, candidates, transfers = _load(run_dir)
         networks = networks_in(epochs)
+        if not networks:
+            print(f"{run_dir}: no Doppler run has finished yet")
+            continue
         name = f"epochs_{study}_{run_dir.name}"
         save(figure(epochs, candidates, networks, title), name, run_dir)
         lines = [

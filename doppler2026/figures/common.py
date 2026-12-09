@@ -3,7 +3,8 @@
 Every figure script reads only result files of a run (rule 6 in
 ``CLAUDE.md``) and writes PDF (for the paper) and PNG (for review) to
 ``figures/out/``. Pass ``--run <folder>`` to choose a run; the default is the
-newest run of the experiment.
+newest run of the experiment. ``read_run_csv`` also reads a study that is
+still running, from the runs that have finished.
 
 Colors follow the entity, never its rank: each attacker keeps one color and
 one marker in every figure (the first five slots of the validated reference
@@ -120,6 +121,17 @@ def parse_run(experiment: str, description: str) -> Path:
     if not runs:
         raise SystemExit(f"No runs of {experiment!r} under {RESULTS_ROOT}")
     return runs[-1]
+
+
+def read_run_csv(run_dir: Path, name: str, **kwargs) -> pd.DataFrame:
+    """A run's ``name`` CSV; for a study still running, the finished runs' copies
+    joined (``studies.common.run_files``). Raises if nothing has finished."""
+    from ..studies.common import run_files
+
+    paths = run_files(run_dir, name)
+    if not paths:
+        raise SystemExit(f"{run_dir}: no finished run has written {name} yet")
+    return pd.concat([pd.read_csv(p, **kwargs) for p in paths], ignore_index=True)
 
 
 def networks_in(frame: pd.DataFrame) -> list[str]:

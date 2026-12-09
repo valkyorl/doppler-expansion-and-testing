@@ -60,3 +60,4 @@ it to the controller. The real defaults stay as they are.
 | `overlap_objective` | The MILP minimizes edge overlap, with no security filter and selection by least overlap | No study now; on the synthetic BN1 layouts no candidate passed the stretch limit |
 | `one_spare` | One spare transponder at every PoP; removals still allowed | `studies/one_spare_original.py`, and with `no_link_loss` `studies/one_spare_no_link_loss_original.py` |
 | `stretch_slack` | Stretch limit with an additive allowance: l(P') <= S_max x l(P⁰) + slack (km) | With `one_spare` and `no_link_loss`, 1,000 km: `studies/stretch_slack_one_spare_no_link_loss_original.py` |
+| `oracle_history` | τ between the benign-aware oracle's old and fresh plans; the attack that runs stays traceroute | With `one_spare` and `no_link_loss`: `studies/oracle_history_one_spare_no_link_loss_original.py` |

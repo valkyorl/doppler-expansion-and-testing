@@ -49,7 +49,7 @@ from ..run import _build
 from ..security import attack_config, history_plan
 from ..topology import load_topology
 from ..traffic import benign_demand
-from .common import INK, MUTED, OUT_DIR, style
+from .common import INK, MUTED, OUT_DIR, read_run_csv, style
 
 BENIGN_CMAP = LinearSegmentedColormap.from_list(
     "benign", ["#cce3fd", "#6aabf1", "#257de0", "#1757ac", "#0e3d7e"]
@@ -204,7 +204,7 @@ def main() -> None:
     config = _controller_config(run_dir, network)
     defender = config.defender
     routing, damage, security = defender.routing, defender.damage, defender.security
-    epochs = pd.read_csv(run_dir / "epochs.csv")
+    epochs = read_run_csv(run_dir, "epochs.csv")
     ours = epochs[(epochs["mode"] == "doppler") & (epochs.network == network)]
     start = ours[ours.epoch == 0].current_topology_id.iloc[0]
     if (ours[ours.epoch <= epoch].current_topology_id != start).any():
@@ -232,7 +232,7 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     style()
 
-    pool = pd.read_csv(run_dir / "candidates.csv")
+    pool = read_run_csv(run_dir, "candidates.csv")
     pool = pool[
         (pool["mode"] == "doppler")
         & (pool.network == network)

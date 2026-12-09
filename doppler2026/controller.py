@@ -63,6 +63,7 @@ from .security import (
     SecurityConfig,
     attack_config,
     attack_guidance,
+    defender_history_plan,
     history_entry,
     history_plan,
     pairwise_transferability,
@@ -410,7 +411,16 @@ def run(config: ControllerConfig, *, progress=None) -> RunResult:
         # decision: Eq. 19 holds G_{t-1} ... G_{t-h} (D30).
         plan = history_plan(current, attack, routing, defender.security, seed=epoch)
         plans.append(plan)
-        entry = history_entry(current, plan, benign, routing, damage)
+        # The defender's history holds the plan it assumes was learned (D7):
+        # the attacker's own plan by default (I18), or another mechanism's.
+        known = (
+            plan
+            if defender.security.history_mechanism == "traceroute"
+            else defender_history_plan(
+                current, benign, attack, routing, damage, defender.security, seed=epoch
+            )
+        )
+        entry = history_entry(current, known, benign, routing, damage)
         if epoch == 0:
             # The attacker's damage on the original topology: the reference
             # of the optional vulnerability limit.

@@ -8,6 +8,8 @@ average over networks. Both write the summaries and the full
 controller output (``docs/results_schema.md``) to
 ``data/results/doppler2026/studies/<study>/<run_id>/``.
 ``compare_with_baseline`` sets a variant's run beside a baseline run.
+``run_layout_study`` writes each run to ``runs/<network>_<mode>/`` as it
+finishes and keeps ``status.json`` current (``docs/results_schema.md``).
 """
 
 from __future__ import annotations
@@ -15,10 +17,12 @@ from __future__ import annotations
 import argparse
 import csv
 import dataclasses
+import json
 import multiprocessing
 import statistics
 from collections.abc import Sequence
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..controller import ControllerConfig, DefenderConfig, run
@@ -167,9 +171,33 @@ def comparison_row(network: str, config: str, epochs: Sequence[dict]) -> dict:
     }
 
 
+def run_files(run_dir: Path, name: str) -> list[Path]:
+    """Where a run's ``name`` file (e.g. ``epochs.csv``) is, finished or not.
+
+    The combined file once the study is complete; before that, the copy in each
+    finished run's ``runs/<network>_<mode>/`` folder. Empty if nothing has
+    finished yet.
+    """
+    if (run_dir / name).exists():
+        return [run_dir / name]
+    return sorted((run_dir / "runs").glob(f"*/{name}"))
+
+
+def run_progress(run_dir: Path) -> str:
+    """``""`` for a complete run (or one without ``status.json``), else a note
+    such as ``"partial: 4 of 5 runs finished"`` for titles and captions."""
+    path = run_dir / "status.json"
+    if (run_dir / "epochs.csv").exists() or not path.exists():
+        return ""
+    status = json.loads(path.read_text())
+    return f"partial: {len(status['finished'])} of {status['runs']} runs finished"
+
+
 def _epoch_rows(run_dir: Path) -> dict[tuple[str, str], list[dict]]:
-    with open(run_dir / "epochs.csv", newline="") as handle:
-        rows = list(csv.DictReader(handle))
+    rows = []
+    for path in run_files(run_dir, "epochs.csv"):
+        with open(path, newline="") as handle:
+            rows += list(csv.DictReader(handle))
     grouped: dict[tuple[str, str], list[dict]] = {}
     for row in rows:
         grouped.setdefault((row["network"], row["mode"]), []).append(row)
@@ -208,6 +236,35 @@ def compare_with_baseline(run_dir: Path, baseline_dir: Path, name: str) -> None:
     print("== comparison, average over layouts", flush=True)
     for average in averages:
         print("  ".join(f"{k}={_fmt(v)}" for k, v in average.items()), flush=True)
+
+
+def _write_status(run_dir: Path, status: dict) -> None:
+    """``status.json``: how many runs, which have finished, and whether all did."""
+    (run_dir / "status.json").write_text(json.dumps(status, indent=2) + "\n")
+
+
+def _write_run(run_dir: Path, config: ControllerConfig, result) -> str:
+    """One finished run's files in ``runs/<network>_<mode>/``; returns that name."""
+    name = f"{config.network}_{config.mode}"
+    folder = run_dir / "runs" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    write_csv(folder, "epochs.csv", result.epochs)
+    write_csv(folder, "candidates.csv", result.candidates)
+    write_csv(folder, "transferability.csv", result.transferability)
+    write_jsonl(
+        folder,
+        "transitions.jsonl",
+        [{"mode": config.mode, **t} for t in result.transitions],
+    )
+    write_csv(
+        folder,
+        "summary.csv",
+        [
+            {"network": config.network, **summary_row(config.mode, row)}
+            for row in result.epochs
+        ],
+    )
+    return name
 
 
 def run_layout_study(
@@ -252,26 +309,49 @@ def run_layout_study(
         },
     )
 
-    rows, candidates, transfers, transitions, summary, layouts = [], [], [], [], [], []
+    # Each run is written to runs/<network>_<mode>/ as soon as it finishes, and
+    # status.json lists the finished runs, so partial results survive an
+    # interrupted study. The combined files below are written only at the end,
+    # in the configured order, so they do not depend on which run finished first.
+    status = {"runs": len(configs), "finished": [], "complete": False}
+    _write_status(run_dir, status)
+    results: dict[int, object] = {}
     context = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(
         args.jobs, mp_context=context, max_tasks_per_child=1
     ) as pool:
-        for config, result in zip(configs, pool.map(run, configs), strict=True):
-            mode = config.mode
-            rows += result.epochs
-            candidates += result.candidates
-            transfers += result.transferability
-            transitions += [{"mode": mode, **t} for t in result.transitions]
-            summary += [
-                {"network": config.network, **summary_row(mode, row)}
-                for row in result.epochs
-            ]
-            layouts.append(layout_summary(config.network, mode, result.epochs))
+        futures = {pool.submit(run, config): i for i, config in enumerate(configs)}
+        for future in as_completed(futures):
+            i = futures[future]
+            config, result = configs[i], future.result()
+            results[i] = result
+            name = _write_run(run_dir, config, result)
+            status["finished"].append(
+                {"run": name, "at": datetime.now(UTC).isoformat(timespec="seconds")}
+            )
+            _write_status(run_dir, status)
             print(
-                "  ".join(f"{k}={_fmt(v)}" for k, v in layouts[-1].items()),
+                "  ".join(
+                    f"{k}={_fmt(v)}"
+                    for k, v in layout_summary(
+                        config.network, config.mode, result.epochs
+                    ).items()
+                ),
                 flush=True,
             )
+
+    rows, candidates, transfers, transitions, summary, layouts = [], [], [], [], [], []
+    for i, config in enumerate(configs):
+        result, mode = results[i], config.mode
+        rows += result.epochs
+        candidates += result.candidates
+        transfers += result.transferability
+        transitions += [{"mode": mode, **t} for t in result.transitions]
+        summary += [
+            {"network": config.network, **summary_row(mode, row)}
+            for row in result.epochs
+        ]
+        layouts.append(layout_summary(config.network, mode, result.epochs))
 
     averages = layout_averages(layouts)
     print("== average over layouts", flush=True)
@@ -284,6 +364,8 @@ def run_layout_study(
     write_csv(run_dir, "candidates.csv", candidates)
     write_csv(run_dir, "transferability.csv", transfers)
     write_jsonl(run_dir, "transitions.jsonl", transitions)
+    status["complete"] = True
+    _write_status(run_dir, status)
     print(run_dir)
     return run_dir
 

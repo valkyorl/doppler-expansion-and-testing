@@ -9,7 +9,11 @@ The result schema every experiment writes and the figure scripts read
 `data/results/doppler2026/studies/<study>/<run_id>/`, plus a `summary.csv`
 of the study's chosen columns; studies over several layouts add `layouts.csv`,
 one row per layout and mode, and `averages.csv`, their mean per mode;
-variant studies add `comparison.csv` and `comparison_averages.csv`):
+variant studies add `comparison.csv` and `comparison_averages.csv`; multi-network
+studies also write each finished run to `runs/<network>_<mode>/` (its
+`epochs.csv`, `candidates.csv`, `transferability.csv`, `transitions.jsonl`,
+`summary.csv`) and keep `status.json` (runs finished so far, and `complete`
+once the combined files are written)):
 
 - `config.json`: the full resolved config, seed, git commit, and package
   versions. This is enough to rerun the experiment exactly.

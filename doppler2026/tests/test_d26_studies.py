@@ -286,3 +286,116 @@ def test_stretch_slack_admits_short_detours_only():
     variant = stretch_slack.defender_config(slack_km=250.0)
     assert variant.operational.s_slack == 250.0
     assert replace(variant.operational, s_slack=0.0) == DefenderConfig().operational
+
+
+def test_oracle_history_fills_the_history_with_oracle_plans(tmp_path):
+    from doppler2026.variants import oracle_history
+
+    write(generate(SyntheticConfig(name="six", nodes=6, mean_degree=3.0)), tmp_path)
+    defender = oracle_history.defender_config()
+    assert defender.security.history_mechanism == "oracle_benign"
+    result = run(
+        ControllerConfig(
+            network="six", topology_dir=str(tmp_path), epochs=3, defender=defender
+        )
+    )
+    security = [t for t in result.transferability if t["role"] == "security"]
+    assert security
+    assert {t["plan_mechanism"] for t in security} == {"oracle_benign"}
+    assert {t["reference"] for t in security} == {"oracle_benign"}
+    stale = [t for t in result.transferability if t["role"] == "stale_attack"]
+    assert {t["plan_mechanism"] for t in stale} == {"traceroute"}
+
+
+def test_history_mechanism_is_validated():
+    from doppler2026.security import SecurityConfig
+
+    with pytest.raises(ValueError, match="history_mechanism"):
+        SecurityConfig(history_mechanism="random")
+
+
+def test_layout_study_writes_each_run_as_it_finishes(tmp_path, monkeypatch):
+    import csv
+    import json
+    import sys
+
+    from doppler2026.studies import common
+
+    original_new_run_dir = common.new_run_dir
+    monkeypatch.setattr(
+        common,
+        "new_run_dir",
+        lambda experiment, run_id=None: original_new_run_dir(
+            experiment, run_id, root=tmp_path
+        ),
+    )
+    monkeypatch.setattr(sys, "argv", ["study", "--run-id", "t", "--jobs", "2"])
+    run_dir = common.run_layout_study("t", ("sprint", "ANS"), 2, ("static",), "t")
+    status = json.loads((run_dir / "status.json").read_text())
+    assert status["complete"] and status["runs"] == 2
+    assert {r["run"] for r in status["finished"]} == {"sprint_static", "ANS_static"}
+
+    def read(path):
+        with open(path, newline="") as handle:
+            return list(csv.DictReader(handle))
+
+    per_run = read(run_dir / "runs/sprint_static/epochs.csv") + read(
+        run_dir / "runs/ANS_static/epochs.csv"
+    )
+    assert read(run_dir / "epochs.csv") == per_run  # configured order, not finish order
+
+
+def test_figures_read_a_study_that_is_still_running(tmp_path):
+    import json
+
+    from doppler2026.figures.common import read_run_csv
+    from doppler2026.figures.table_run_summary import summary_table
+    from doppler2026.results import write_csv
+    from doppler2026.studies.common import run_progress
+
+    def rows(network, mode, loss):
+        return [
+            {
+                "network": network,
+                "mode": mode,
+                "epoch": e,
+                "links": 5,
+                "transition_added": 0,
+                "transition_removed": 0,
+                "stale_benign_loss": "" if e < 2 else loss,
+                "current_mlu": 0.5,
+                "current_max_stretch": 1.0,
+            }
+            for e in range(4)
+        ]
+
+    baseline, study = tmp_path / "b", tmp_path / "s"
+    baseline.mkdir()
+    write_csv(
+        baseline, "epochs.csv", rows("ANS", "static", 0.02) + rows("CRL", "static", 0.1)
+    )
+    # ANS has finished in both modes, CRL only in churn; no combined files yet.
+    for network, mode, loss in (
+        ("ANS", "doppler", 0.04),
+        ("ANS", "churn", 0.06),
+        ("CRL", "churn", 0.2),
+    ):
+        folder = study / "runs" / f"{network}_{mode}"
+        folder.mkdir(parents=True)
+        write_csv(folder, "epochs.csv", rows(network, mode, loss))
+    (study / "status.json").write_text(
+        json.dumps({"runs": 4, "finished": [{}, {}, {}], "complete": False})
+    )
+
+    assert run_progress(study) == "partial: 3 of 4 runs finished"
+    assert len(read_run_csv(study, "epochs.csv")) == 12
+    table = summary_table(study, baseline).set_index("Network")
+    assert table.loc["CRL", "Doppler mean damage"] == "(running)"
+    assert table.loc["CRL", "Churn mean damage"] == "20.0%"
+    # The average leaves CRL out: only ANS has every mode finished.
+    assert table.loc["Average (1 finished)", "Doppler mean damage"] == "4.0%"
+    assert table.loc["Average (1 finished)", "Static mean damage"] == "2.0%"
+
+    write_csv(study, "epochs.csv", rows("ANS", "doppler", 0.04))
+    assert run_progress(study) == ""  # complete: the combined file wins
+    assert len(read_run_csv(study, "epochs.csv")) == 4

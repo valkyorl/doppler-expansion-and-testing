@@ -19,6 +19,9 @@ and writes ``out/summary_<study>_<run_id>.md`` and ``.tex``.
     python -m doppler2026.figures.table_run_summary [RUN ...] [--baseline RUN]
 
 With no RUN, the baseline and the variant runs in ``DEFAULT_RUNS`` that exist.
+A study still running is tabled from the runs that have finished: unfinished
+modes read "(running)", and the average covers only networks where every mode
+has finished (the caption says so).
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..results import RESULTS_ROOT
-from ..studies.common import _epoch_rows, comparison_row
+from ..studies.common import _epoch_rows, comparison_row, run_files, run_progress
 from .common import networks_in, save_table
 
 STUDIES = RESULTS_ROOT / "studies"
@@ -48,11 +51,18 @@ LABELS = {
     "no_link_loss_original": "Variant: no_link_loss",
     "one_spare_original": "Variant: one_spare",
     "one_spare_no_link_loss_original": "Variant: one_spare + no_link_loss",
+    "oracle_history_one_spare_no_link_loss_original": (
+        "Variant: oracle_history + one_spare + no_link_loss"
+    ),
     "stretch_slack_one_spare_no_link_loss_original": (
         "Variant: stretch_slack (1,000 km) + one_spare + no_link_loss"
     ),
 }
 """Table titles by study; other studies are titled by their study name."""
+
+
+RUNNING = "(running)"
+"""Cell text for a mode that has not finished in a study still running."""
 
 
 def _percent(value: float | None) -> str:
@@ -74,41 +84,60 @@ def summary_table(run_dir: Path, baseline_dir: Path) -> pd.DataFrame:
     records = []
     for network in networks:
         static = own.get((network, "static")) or [
-            row for row in reference[(network, "static")] if int(row["epoch"]) < epochs
+            row
+            for row in reference.get((network, "static"), [])
+            if int(row["epoch"]) < epochs
         ]
-        doppler, churn = own[(network, "doppler")], own[(network, "churn")]
+        doppler, churn = own.get((network, "doppler")), own.get((network, "churn"))
         records.append(
             {
                 "network": network,
-                "static": comparison_row(network, "static", static)["mean_stale_loss"],
-                "doppler_links": _links(doppler),
-                "moves": comparison_row(network, "doppler", doppler)["moves"],
+                "static": comparison_row(network, "static", static)["mean_stale_loss"]
+                if static
+                else None,
+                "doppler_links": _links(doppler) if doppler else None,
+                "moves": comparison_row(network, "doppler", doppler)["moves"]
+                if doppler
+                else None,
                 "doppler": comparison_row(network, "doppler", doppler)[
                     "mean_stale_loss"
-                ],
-                "churn_links": _links(churn),
-                "churn": comparison_row(network, "churn", churn)["mean_stale_loss"],
+                ]
+                if doppler
+                else None,
+                "churn_links": _links(churn) if churn else None,
+                "churn": comparison_row(network, "churn", churn)["mean_stale_loss"]
+                if churn
+                else None,
             }
         )
     rows = [
         {
             "Network": r["network"],
             "Static mean damage": _percent(r["static"]),
-            "Doppler links": r["doppler_links"],
-            "Doppler moves": str(r["moves"]),
-            "Doppler mean damage": _percent(r["doppler"]),
-            "Churn links": r["churn_links"],
-            "Churn mean damage": _percent(r["churn"]),
+            "Doppler links": r["doppler_links"] or RUNNING,
+            "Doppler moves": RUNNING if r["moves"] is None else str(r["moves"]),
+            "Doppler mean damage": _percent(r["doppler"])
+            if r["doppler_links"]
+            else RUNNING,
+            "Churn links": r["churn_links"] or RUNNING,
+            "Churn mean damage": _percent(r["churn"]) if r["churn_links"] else RUNNING,
         }
         for r in records
     ]
+    # The average covers only networks where every mode has finished, so that
+    # its columns are averages over the same networks.
+    done = [r for r in records if r["doppler_links"] and r["churn_links"]]
+    if not done:
+        return pd.DataFrame(rows)
+    label = "Average" if len(done) == len(records) else f"Average ({len(done)} finished)"
 
-    def mean(key: str) -> float:
-        return statistics.fmean(r[key] for r in records)
+    def mean(key: str) -> float | None:
+        values = [r[key] for r in done if r[key] is not None]
+        return statistics.fmean(values) if values else None
 
     rows.append(
         {
-            "Network": "Average",
+            "Network": label,
             "Static mean damage": _percent(mean("static")),
             "Doppler links": "",
             "Doppler moves": f"{mean('moves'):.1f}",
@@ -125,15 +154,22 @@ def main() -> None:
     parser.add_argument("runs", nargs="*", type=Path, help="study run folders")
     parser.add_argument("--baseline", type=Path, default=BASELINE)
     args = parser.parse_args()
-    runs = args.runs or [run for run in DEFAULT_RUNS if (run / "epochs.csv").exists()]
+    runs = args.runs or [r for r in DEFAULT_RUNS if run_files(r, "epochs.csv")]
     for run_dir in runs:
         study = json.loads((run_dir / "config.json").read_text())["config"]["study"]
         epochs = 1 + max(
             int(row["epoch"]) for rows in _epoch_rows(run_dir).values() for row in rows
         )
+        progress = run_progress(run_dir)
+        partial = (
+            f" ({progress}; the average covers the networks where every mode "
+            "has finished)"
+            if progress
+            else ""
+        )
         caption = (
             f"{LABELS.get(study, study)}. Run {study}/{run_dir.name}, {epochs} "
-            "epochs. Doppler and churn from this run; static from "
+            f"epochs{partial}. Doppler and churn from this run; static from "
             f"{args.baseline.parent.name}/{args.baseline.name}. Mean damage: mean "
             "share of benign traffic lost to the running attack over the epochs "
             "with an attack."

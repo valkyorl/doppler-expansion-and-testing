@@ -63,10 +63,13 @@ from .model import (
 )
 from .recon import traceroute
 from .recon.inferred import Edge, edge_key
-from .recon.oracle import BENIGN_MECHANISM, fresh_oracle_plan
+from .recon.oracle import BENIGN_MECHANISM, benign_oracle_plan, fresh_oracle_plan
 from .recon.oracle import MECHANISM as ORACLE_MECHANISM
 from .routing import directed, link_shares, route
 from .topology import topology_id as compute_topology_id
+
+HISTORY_MECHANISMS = ("traceroute", BENIGN_MECHANISM)
+"""Attackers the defender may assume for its history (``history_mechanism``)."""
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,14 @@ class SecurityConfig:
     on G' may be at most this multiple of a reference, the attacker's damage
     on the original topology. ``None`` (default since the 2026-11-10
     baseline; v0 had 1.0) turns it off."""
+    history_mechanism: str = "traceroute"
+    """The attacker the defender assumes when it fills its history (D7):
+    ``"traceroute"`` (default; the attacker that attacks, I18) or
+    ``"oracle_benign"``, the benign-aware oracle (D15), for the
+    ``oracle_history`` variant. τ's fresh plan is always the same mechanism as
+    the history plan (O3 option e), so ``"oracle_benign"`` compares an oracle's
+    old plan with an oracle's fresh plan. The attack that runs each epoch is
+    the traceroute attacker's either way."""
     oracle_comparisons: bool = False
     """Also compare every plan against both oracles' fresh plans (extra columns).
 
@@ -105,6 +116,8 @@ class SecurityConfig:
             raise ValueError("history_length must be at least 1")
         if self.tau_max < 0:
             raise ValueError("tau_max must be non-negative")
+        if self.history_mechanism not in HISTORY_MECHANISMS:
+            raise ValueError(f"history_mechanism must be one of {HISTORY_MECHANISMS}")
 
 
 @dataclass(frozen=True)
@@ -178,6 +191,34 @@ def history_plan(
     ).plan
 
 
+def defender_history_plan(
+    topology: nx.Graph,
+    benign: Mapping[Pair, float],
+    attack: AttackConfig,
+    routing: RoutingConfig,
+    damage: DamageConfig,
+    config: SecurityConfig,
+    *,
+    seed: int,
+) -> AttackPlan:
+    """The plan the defender assumes the attacker learned on ``topology`` (D7).
+
+    The traceroute attacker's plan (``history_plan``), or with
+    ``history_mechanism = "oracle_benign"`` the benign-aware oracle's plan,
+    which needs no measurement and ignores ``seed``.
+    """
+    if config.history_mechanism == BENIGN_MECHANISM:
+        return benign_oracle_plan(
+            topology,
+            benign,
+            attack,
+            routing,
+            damage,
+            topology_id=compute_topology_id(topology),
+        )
+    return history_plan(topology, attack, routing, config, seed=seed)
+
+
 def fresh_plan_like(
     stale: AttackPlan,
     topology: nx.Graph,
@@ -186,14 +227,26 @@ def fresh_plan_like(
     config: SecurityConfig,
     *,
     seed: int,
+    benign: Mapping[Pair, float] | None = None,
+    damage: DamageConfig | None = None,
 ) -> AttackPlan:
-    """A*: the stale plan's mechanism, run again on fresh measurements of ``topology``.
+    """A*: the stale plan's mechanism, run again on fresh knowledge of ``topology``.
 
-    Only the traceroute attacker fills the history so far (D7); other
-    mechanisms are a Phase 4 experiment axis and are refused until added.
+    Traceroute re-measures with ``seed``; the benign-aware oracle (the
+    ``oracle_history`` variant) is rebuilt from the true topology and needs
+    ``benign`` and ``damage``. Other mechanisms are refused until added.
     """
     if stale.mechanism == traceroute.MECHANISM:
         return history_plan(topology, attack, routing, config, seed=seed)
+    if stale.mechanism == BENIGN_MECHANISM and benign is not None and damage:
+        return benign_oracle_plan(
+            topology,
+            benign,
+            attack,
+            routing,
+            damage,
+            topology_id=compute_topology_id(topology),
+        )
     raise NotImplementedError(
         f"No fresh-reconnaissance rule for mechanism {stale.mechanism!r} yet"
     )
@@ -227,7 +280,14 @@ def fresh_plans(
     for stale in stale_plans:
         if stale.mechanism not in by_mechanism:
             by_mechanism[stale.mechanism] = fresh_plan_like(
-                stale, topology, attack, routing, config, seed=seed
+                stale,
+                topology,
+                attack,
+                routing,
+                config,
+                seed=seed,
+                benign=benign,
+                damage=damage,
             )
     oracles: tuple[AttackPlan, ...] = ()
     if config.oracle_comparisons:

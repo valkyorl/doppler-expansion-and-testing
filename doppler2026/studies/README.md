@@ -32,6 +32,8 @@ Conventions:
 | `one_spare_original` | Does one spare transponder per PoP stop Doppler sparsifying on the original networks? | 2026-11-24 | `with-churn-2026-11-24` (Doppler and constrained churn); `first-2026-11-24` (Doppler only) |
 | `one_spare_no_link_loss_original` | One spare per PoP plus no net link loss, on the original networks | 2026-11-24 | `with-churn-2026-11-24` (Doppler and constrained churn) |
 | `stretch_slack_one_spare_no_link_loss_original` | One spare per PoP, no net link loss, and 1,000 km of stretch slack, on the original networks | 2026-11-24 | `first-2026-11-24` (Doppler and constrained churn) |
+| `oracle_tau_original` | How would T(G') and the safe candidates differ if τ's fresh plan came from the benign-aware oracle or the paper's oracle? (`one_spare` + `no_link_loss`, decisions unchanged) | 2026-12-08 | `first-2026-12-08` |
+| `oracle_history_one_spare_no_link_loss_original` | One spare per PoP, no net link loss, and τ between the benign-aware oracle's old and fresh plans (the attack that runs stays traceroute) | 2026-12-08 | not run yet |
 | `base_synthetic10` | Does the current code run end to end and reconfigure as expected on a small network? A check of basic behaviour, not a research result | 2026-11-24 | `check-2026-11-24` (identical to layout 6 of the BN1 baseline run, all three modes) |
 
 Removed 2026-11-24 (user: the synthetic networks lack the details of the real
