@@ -13,7 +13,9 @@ For one network and epoch of a study run (Doppler mode), draws:
 Benign demand, attack settings, routing, and measurement seeds are those of the
 run (its ``config.json``): the history plan learned at epoch s uses seed s, the
 fresh plan seed t + 1, as in the controller (I21). The plans and damage are
-recomputed (deterministically), and the script checks that each candidate's T
+recomputed (deterministically) with the attacker the run's defender used
+(``SecurityConfig.history_mechanism``: traceroute, or the benign-aware oracle in
+the oracle_history variant), and the script checks that each candidate's T
 matches the stored value in ``candidates.csv``. Supported only for epochs before
 Doppler's first move, while every history plan was learned on the original
 topology.
@@ -35,7 +37,6 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import networkx as nx
-import pandas as pd
 from matplotlib.collections import LineCollection
 from matplotlib.colors import LinearSegmentedColormap, Normalize
 from matplotlib.lines import Line2D
@@ -46,7 +47,7 @@ from ..damage import evaluate_damage
 from ..recon.inferred import edge_key
 from ..routing import deliver, directed, route
 from ..run import _build
-from ..security import attack_config, history_plan
+from ..security import attack_config, defender_history_plan
 from ..topology import load_topology
 from ..traffic import benign_demand
 from .common import INK, MUTED, OUT_DIR, read_run_csv, style
@@ -218,10 +219,19 @@ def main() -> None:
     )
     attack = attack_config(original, security)
     first = max(0, epoch - security.history_length)
-    history = [
-        history_plan(original, attack, routing, security, seed=s)
-        for s in range(first, epoch)
-    ]
+
+    def plan_for(topology, seed):
+        # The run's own attacker for the defender's plans: traceroute by
+        # default, the benign-aware oracle for the oracle_history variant.
+        return defender_history_plan(
+            topology, benign, attack, routing, damage, security, seed=seed
+        )
+
+    history = [plan_for(original, s) for s in range(first, epoch)]
+    oracle = security.history_mechanism != "traceroute"
+    fresh_label = (
+        "Fresh plan, oracle on candidate" if oracle else ("Fresh plan, re-measured")
+    )
     positions = {
         v: (d["Longitude"], d["Latitude"]) for v, d in original.nodes(data=True)
     }
@@ -248,7 +258,7 @@ def main() -> None:
         graph = cand.build_topology(
             original, links, cand.link_capacities(original, links)
         )
-        fresh = history_plan(graph, attack, routing, security, seed=epoch + 1)
+        fresh = plan_for(graph, epoch + 1)
         fresh_loss = evaluate_damage(graph, benign, fresh, routing, damage).benign_loss
         # T is the largest τ over the history (Eq. 21); draw the plan that sets it.
         ratios = []
@@ -297,7 +307,7 @@ def main() -> None:
             util,
             _attack_loads(graph, fresh, routing),
             fresh,
-            f"Fresh plan, re-measured (target {'-'.join(fresh.target)}): "
+            f"{fresh_label} (target {'-'.join(fresh.target)}): "
             f"{100 * fresh_loss:.1f}% lost",
             added,
             removed,
@@ -323,8 +333,9 @@ def main() -> None:
 
     (out / "index.md").write_text(
         f"# {network}, epoch {epoch}: candidates that reached the security filter\n\n"
-        f"Run {study}/{run_dir.name}. Old plan: the history plan that sets T "
-        "(Eq. 21); fresh plan: the same attacker re-measuring the candidate. "
+        f"Run {study}/{run_dir.name}. Defender's attacker: "
+        f"{security.history_mechanism}. Old plan: the history plan that sets T "
+        "(Eq. 21); fresh plan: the same attacker on the candidate. "
         "Damage: share of benign traffic lost.\n\n"
         "| Rank | T(G') | Old plan damage | Fresh plan damage | Old target "
         "| Fresh target | Changes | File |\n|---|---|---|---|---|---|---|---|\n"

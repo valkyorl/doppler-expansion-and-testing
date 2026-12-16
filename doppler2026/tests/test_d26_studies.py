@@ -399,3 +399,28 @@ def test_figures_read_a_study_that_is_still_running(tmp_path):
     write_csv(study, "epochs.csv", rows("ANS", "doppler", 0.04))
     assert run_progress(study) == ""  # complete: the combined file wins
     assert len(read_run_csv(study, "epochs.csv")) == 4
+
+
+def test_exhaustive_link_sets_match_brute_force():
+    from itertools import combinations
+
+    from doppler2026.studies.exhaustive_candidates import State, link_sets
+
+    original = nx.Graph([("a", "b"), ("b", "c"), ("c", "d"), ("d", "a")])
+    links = (("a", "b"), ("a", "c"), ("a", "d"), ("b", "c"), ("b", "d"), ("c", "d"))
+    txp = {"a": 3, "b": 2, "c": 3, "d": 2}
+    current = {("a", "b"), ("b", "c"), ("c", "d"), ("a", "d")}
+    for min_links, max_changes in ((0, None), (4, None), (0, 2), (4, 3)):
+        state = State(original, {}, {}, None, {}, links, {}, txp, min_links)
+        expected = {
+            frozenset(s)
+            for k in range(len(links) + 1)
+            for s in combinations(links, k)
+            if k >= min_links
+            and all(sum(v in e for e in s) <= txp[v] for v in txp)
+            and set(s) != current
+            and (max_changes is None or len(set(s) ^ current) <= max_changes)
+        }
+        found = [frozenset(s) for s in link_sets(state, max_changes)]
+        assert len(found) == len(set(found))  # no set listed twice
+        assert set(found) == expected

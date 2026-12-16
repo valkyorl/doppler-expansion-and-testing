@@ -967,6 +967,116 @@ def _capacity_constrained_delivery(
     return delivered, carried
 
 
+def _capacity_constrained_delivery_numpy(
+    graph: nx.DiGraph,
+    path_flows: Sequence[tuple[tuple[str, ...], float]],
+    sharing: str,
+    *,
+    max_iterations: int = 1000,
+    tolerance: float = 1e-10,
+) -> tuple[list[float], dict[Edge, float]]:
+    """:func:`_capacity_constrained_delivery` with numpy arrays: same result, faster.
+
+    The same fixed point (walk every flow under the current link rules,
+    recompute each link's rule, move halfway, stop when no rule changes by
+    more than ``tolerance``), with the walk done hop by hop for all flows at
+    once. Sums are taken in a different order, so results can differ from the
+    pure-Python version in the last digits. Added for the Doppler 2026
+    experiment, whose damage evaluations spend almost all their time here.
+    """
+    edge_index: dict[Edge, int] = {}
+    hops = [list(itertools.pairwise(path)) for path, _ in path_flows]
+    for path_edges in hops:
+        for edge in path_edges:
+            edge_index.setdefault(edge, len(edge_index))
+    edges = list(edge_index)
+    n_edges, n_flows = len(edges), len(path_flows)
+    depth = max((len(h) for h in hops), default=0)
+    pad = n_edges  # a dummy edge that never drops anything
+    table = np.full((n_flows, depth), pad, dtype=np.int64)
+    for i, path_edges in enumerate(hops):
+        table[i, : len(path_edges)] = [edge_index[e] for e in path_edges]
+    demand = np.array([d for _, d in path_flows], dtype=float)
+    capacity = np.array([float(graph.edges[e]["capacity"]) for e in edges] + [math.inf])
+    proportional = sharing == "proportional"
+    no_drop = 1.0 if proportional else math.inf
+    rules = np.full(n_edges + 1, no_drop)
+    real = table != pad  # hop entries on a real edge
+    flat_edges = table[real]
+
+    def walk() -> tuple[np.ndarray, np.ndarray]:
+        arrivals = np.zeros((n_flows, depth))
+        rate = demand.copy()
+        for k in range(depth):
+            arrivals[:, k] = rate
+            rule = rules[table[:, k]]
+            rate = rate * rule if proportional else np.minimum(rate, rule)
+        return rate, arrivals
+
+    def target_rules(arrivals: np.ndarray) -> np.ndarray:
+        values = arrivals[real]
+        total = np.bincount(flat_edges, weights=values, minlength=n_edges)
+        cap = capacity[:n_edges]
+        over = total > cap
+        if proportional:
+            return np.where(over, cap / np.where(over, total, 1.0), 1.0)
+        # Max-min water-filling per edge, all edges at once: sort each edge's
+        # arrivals; at sorted position p of an edge with n arrivals, the level
+        # would be (capacity - sum of smaller arrivals) / (n - p); the first
+        # position whose arrival reaches that level sets it.
+        order = np.lexsort((values, flat_edges))
+        e_sorted, v_sorted = flat_edges[order], values[order]
+        counts = np.bincount(flat_edges, minlength=n_edges)
+        starts = np.concatenate(([0], np.cumsum(counts)[:-1]))
+        position = np.arange(len(v_sorted)) - starts[e_sorted]
+        remaining_count = counts[e_sorted] - position
+        before = np.cumsum(v_sorted) - v_sorted
+        before -= np.concatenate(([0.0], np.cumsum(v_sorted)))[starts][e_sorted]
+        remaining = cap[e_sorted] - before
+        hit = v_sorted * remaining_count >= remaining
+        level = np.full(n_edges, math.inf)
+        first = np.full(n_edges, len(v_sorted))
+        np.minimum.at(first, e_sorted[hit], np.nonzero(hit)[0])
+        found = first < len(v_sorted)
+        idx = first[found]
+        level[found] = remaining[idx] / remaining_count[idx]
+        return np.where(over, level, math.inf)
+
+    for _ in range(max_iterations):
+        _, arrivals = walk()
+        target = target_rules(arrivals)
+        old = rules[:n_edges]
+        old_inf, new_inf = np.isinf(old), np.isinf(target)
+        either = old_inf | new_inf
+        with np.errstate(invalid="ignore"):
+            change = np.where(
+                either,
+                np.where(old_inf & new_inf, 0.0, math.inf),
+                np.abs(target - old) / np.maximum(1.0, np.abs(old)),
+            )
+            rules[:n_edges] = np.where(either, target, old + 0.5 * (target - old))
+        if n_edges == 0 or change.max() <= tolerance:
+            break
+    else:
+        raise RuntimeError(
+            f"Link drop rules did not settle within {max_iterations} iterations"
+        )
+
+    delivered, arrivals = walk()
+    values = arrivals[real]
+    kept = (
+        values * rules[flat_edges]
+        if proportional
+        else np.minimum(values, rules[flat_edges])
+    )
+    carried = np.bincount(flat_edges, weights=kept, minlength=n_edges)
+    return delivered.tolist(), {e: float(carried[i]) for i, e in enumerate(edges)}
+
+
+DELIVERY_ENGINES = ("python", "numpy")
+"""Implementations of the capacity-constrained delivery in :func:`deliver_flows`."""
+
+
 @dataclass(frozen=True)
 class FlowDelivery:
     """Outcome of pushing labelled flows through a routed network.
@@ -1021,6 +1131,7 @@ def deliver_flows(
     routes: Mapping[Commodity, Sequence[Route]],
     *,
     sharing: str = "proportional",
+    engine: str = "python",
 ) -> FlowDelivery:
     """Push labelled flows along precomputed routes and report delivery per label.
 
@@ -1037,9 +1148,15 @@ def deliver_flows(
     or ``"max_min"`` (smaller flows are served in full first).
 
     :func:`evaluate` uses the same loss model with ``"max_min"`` sharing.
+
+    ``engine``: ``"python"`` (default, the original loop) or ``"numpy"``
+    (:func:`_capacity_constrained_delivery_numpy`, same model, much faster,
+    may differ in the last digits).
     """
     if sharing not in SHARING_MODES:
         raise ValueError(f"sharing must be one of {SHARING_MODES}, got {sharing!r}")
+    if engine not in DELIVERY_ENGINES:
+        raise ValueError(f"engine must be one of {DELIVERY_ENGINES}, got {engine!r}")
     path_flows: list[tuple[tuple[str, ...], float]] = []
     owners: list[object] = []
     expected_loads: dict[Edge, float] = defaultdict(float)
@@ -1051,7 +1168,12 @@ def deliver_flows(
             for edge in itertools.pairwise(path):
                 expected_loads[edge] += share
 
-    rates, actual_loads = _capacity_constrained_delivery(graph, path_flows, sharing)
+    solve = (
+        _capacity_constrained_delivery_numpy
+        if engine == "numpy"
+        else _capacity_constrained_delivery
+    )
+    rates, actual_loads = solve(graph, path_flows, sharing)
     delivered: dict[object, float] = dict.fromkeys(flows, 0.0)
     for flow_id, label in enumerate(owners):
         delivered[label] += rates[flow_id]

@@ -32,6 +32,19 @@ once the combined files are written)):
   against the reference chosen by D15 (named in `oracle_knowledge`),
   `other_ratio` and `other_fresh_*` against the other one.
 - `recon.csv`: reconnaissance metrics per mechanism, network, and ε.
+- The exhaustive candidate study (`studies/exhaustive_candidates.py`, into
+  `studies/exhaustive_candidates_<network>/`) writes its own `candidates.csv`: one row per link set within the
+  transponder limits and link count, with `links`, `added`, `dropped`,
+  `changes`, `added_links`, `dropped_links`, `connected`, `in_<τ>_L` (inside
+  that defender's local link set; since run `by-tau-L-2026-12-09`), `milp_feasible`;
+  for MILP-feasible sets `topology_id`, `operational_passed`,
+  `operational_reasons`, `mlu`, `max_stretch`; for those that pass the
+  operational filter (since `by-tau-L-2026-12-09`: every MILP-feasible set),
+  per τ (prefix `traceroute_` or `oracle_`): `T`, `safe`,
+  `old_damage`, `fresh_damage`, `fresh_target`, `target_changed`,
+  `near_target`; and `<τ>_milp_sampled` (in the real MILP pool of that
+  epoch). `reference.json` holds each history plan's target and damage on
+  G_0.
 - `transitions.jsonl`: the ordered action list per transition (the testbed
   hand-off from §9).
 

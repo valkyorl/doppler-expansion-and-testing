@@ -5,6 +5,165 @@ outside this folder, gets an entry here: what changed, why, and which issue it
 addresses. Newest entries first. Changes up to version zero (2026-11-04) are
 in the v0 change log, `doppler2026/archive/v0/CHANGES.md` in the git tag `v0`.
 
+## 2026-12-09: Exhaustive study on bellCanada and CRL (at most 2 changes)
+
+Requested by the user: within the MILP's reach, are there oracle-safe
+candidates the 50-candidate pool misses on the networks where Doppler is stuck?
+
+- `studies/exhaustive_candidates_synthetic10.py` renamed `studies/exhaustive_candidates.py`
+  and given `--network` (synthetic10 by default; results in
+  `studies/exhaustive_candidates_<network>/`, so synthetic10's stay where they
+  were). T is now computed only for the τ whose link set contains the set.
+  Smaller batches on large networks. `figures/fig_exhaustive_candidates.py`
+  reads the network from the run. Test import, `docs/results_schema.md`,
+  `docs/references.md`, `studies/README.md` updated.
+- Runs `two-changes-2026-12-09` (epoch 1, at most 2 changes, the user's
+  choice). CRL: 738 MILP-feasible, 114 pass the operational filter, 0 safe
+  under either τ (lowest T: traceroute 0.61, oracle 0.67); the oracle's old
+  plan keeps at least 90% of its damage on 72% of candidates. bellCanada:
+  2,228 MILP-feasible, 798 pass; oracle τ 1 safe (+26-39 +29-45, T 0.38,
+  fresh oracle damage 12.0% against 12.4% on G_0; not sampled by the MILP);
+  traceroute τ 88 safe of which the MILP sampled 2, none with fresh damage
+  below G_0. On CRL 63 of 114 and on bellCanada 407 of 798 candidates lower
+  the oracle's fresh damage below G_0 but are not τ-safe.
+
+## 2026-12-09: Exhaustive study corrected: each τ on its own link set
+
+The first run built the local link set L from the traceroute history target
+(1-5) and used it for both τ. The controller builds L around each defender's
+own history targets, so under oracle_history L also moves the oracle's target
+2-9, adding 0-2, 1-2, 2-4 (links at PoP 2). **Correction:** the earlier
+statements that the local set adds no link at PoP 2 and that no candidate is
+oracle-safe hold only for the traceroute L; only 33 of the oracle MILP pool's
+50 lay in the first run's population. Its traceroute results stand.
+
+- `studies/exhaustive_candidates_synthetic10.py`: L per τ (`State.local_links`),
+  the union listed with `in_<τ>_L` flags; `--max-changes`; T under both τ for
+  every MILP-feasible set, including those the operational filter rejects
+  (requested by the user, to see whether stretch-rejected candidates would
+  pass τ_max).
+- `figures/fig_exhaustive_candidates.py`: each τ on its own space; second row
+  now T against largest stretch; tables of τ-safe candidates the stretch
+  limit rejects. `docs/results_schema.md`, `studies/README.md`; test extended
+  to `max_changes`.
+- Run `by-tau-L-2026-12-09` (at most 4 changes, the user's choice; 13,001 link
+  sets, 2.5 minutes). Oracle τ: 5,474 pass the operational filter, 928 safe,
+  all adding a link at PoP 2 (0-2, 1-2, or 2-4); without one the lowest T is
+  0.72. Median fresh oracle damage of the safe ones 7.7-9.5% against 12.7% on
+  G_0 (911 of 928 below it); the real MILP pool sampled 11 of them. Traceroute
+  τ: 2,114 safe of 2,446, 26 of them with fresh damage below G_0's 0.7%.
+  Stretch-rejected candidates are τ-safe at about the same rate as passing
+  ones (traceroute 80% / 86%, oracle 16% / 17%); 160 oracle-safe ones have
+  stretch at most 4.
+
+## 2026-12-09: Exhaustive candidate study on synthetic10
+
+Requested by the user: is Doppler stuck because no candidate is safe, or
+because the MILP's 50 miss the safe ones; and what does a safe candidate look
+like? Settings chosen by the user: `one_spare` + `no_link_loss`, local link set;
+T under traceroute τ and oracle-against-oracle τ; absolute damage, real
+attacker's damage, change size and location. Doppler itself is unchanged.
+
+- `studies/exhaustive_candidates_synthetic10.py` (new): rebuilds the epoch-1
+  state of a Doppler run on `synthetic10` as `controller.run` does, lists every
+  subset of the MILP's link variables within the transponder limits and link
+  count, keeps those the MILP's flow constraints allow (the MILP's own model
+  with the link variables fixed), and runs the operational filter and the
+  security filter (both τ) on them. Also runs the real 50-candidate pool of
+  that epoch and marks what it sampled.
+- `figures/fig_exhaustive_candidates.py` (new): T against fresh damage per τ,
+  T by change size, tables (funnel, by change size, MILP sample against the
+  population, lowest-damage safe candidates), and maps.
+- `docs/results_schema.md`, `studies/README.md`, `docs/references.md` (HiGHS).
+  Test in `test_d26_studies.py` (the listing matches brute force).
+- Result (`first-2026-12-09`, 7 minutes): 266,793 link sets; 265,126
+  MILP-feasible; 12,329 pass the operational filter (252,797 rejected for
+  stretch). Safe: traceroute τ 10,939, oracle τ 0 (lowest oracle T 0.72). The
+  traceroute attacker does 0.7% on G_0, and 11,592 candidates let it do more
+  after re-measuring (median 4.0% among the safe ones). The oracle's plan sends
+  all attack traffic from PoP 2 (degree 3); the local link set adds no link at
+  PoP 2, and removing its target 2-9 leaves T about 0.99. The MILP's sample has
+  1-2 changes (population median 6).
+
+## 2026-12-09: Candidate maps for the oracle_history variant
+
+Requested by the user, to compare surfNet's epoch-1 candidates under traceroute
+τ and oracle-against-oracle τ.
+
+- `figures/fig_candidate_graphs.py`: the old and fresh plans are rebuilt with
+  the run's own defender attacker (`defender_history_plan`, following
+  `SecurityConfig.history_mechanism`) instead of always the traceroute
+  attacker; titles and `index.md` name it. Output for traceroute runs is
+  unchanged. Removed an unused import.
+- Generated `out/candidates_oracle_history_one_spare_no_link_loss_original_first-2026-12-08_surfNet_e1/`
+  (40 candidates; every recomputed T matched the stored one).
+
+## 2026-12-08: Result: oracle τ comparisons
+
+Run `oracle_tau_original/first-2026-12-08` (one_spare + no_link_loss, Doppler
+only, 10 epochs). Doppler's topology matched
+`one_spare_no_link_loss_original/with-churn-2026-11-24` in all 50
+network-epochs, and stored T equals traceroute T for all 976 candidates that
+passed the operational filter. T recomputed with the same traceroute history
+plans in the numerator and a different fresh plan in the denominator,
+candidates with T <= 0.5 (traceroute / benign-aware oracle / paper's oracle):
+sprint 66 / 149 / 67, ANS 42 / 83 / 42, CRL 0 / 3 / 0, bellCanada 7 / 51 / 7,
+surfNet 0 / 82 / 0. Candidates with T > 1: 382 / 5 / 396. The paper's oracle
+behaves like the traceroute attacker; the benign-aware oracle's fresh plans do
+more damage than traceroute's on every candidate (median 8.6-15.8% against
+2.4-9.6%), which lowers T.
+
+## 2026-12-08: Result: oracle_history + one_spare + no_link_loss
+
+Run `oracle_history_one_spare_no_link_loss_original/first-2026-12-08` (5
+networks, 10 epochs, Doppler and churn; about 35 minutes with the faster
+oracle). Mean damage, Doppler / churn: sprint 3.6% / 2.7% (9 moves), ANS 5.4% /
+4.6% (5), CRL 9.8% / 6.1% (0), bellCanada 5.6% / 6.5% (0), surfNet 2.7% / 4.2%
+(2); average 5.4% / 4.8%, static 5.3%. Against one_spare + no_link_loss with
+traceroute τ (Doppler 5.9%, churn 4.9%): surfNet now moves and improves (6.0% to
+2.7%), sprint gets worse (0.8% to 3.6%), bellCanada stops moving (best T 0.53
+every epoch). Candidate generation hit the 60 s time limit in several epochs
+(CRL, bellCanada, surfNet) with 10 runs in parallel, giving 40-49 candidates
+where earlier runs had 50. `studies/README.md` updated.
+
+## 2026-12-08: Faster benign-aware oracle and loss model
+
+Requested by the user: one benign-aware oracle call (D15) took about 2 minutes
+on surfNet, and the oracle τ and oracle_history studies call it for every
+candidate, so surfNet alone would have needed 13+ hours. No change to any
+scientific choice: the oracle chooses the same link by the same rule, and the
+loss model is the same.
+
+- `src/onset/te/engine.py` (outside `doppler2026/`, additive): new
+  `_capacity_constrained_delivery_numpy`, the same fixed point as
+  `_capacity_constrained_delivery` with numpy arrays; `deliver_flows` takes
+  `engine="python" | "numpy"`, default `"python"`, so other callers of the
+  engine behave as before.
+- `model.py`: `DamageConfig.delivery`, default `"numpy"`; `"python"` restores
+  the original loop. **Behaviour change:** results can differ from earlier runs
+  in floating-point rounding (on random networks at most 4e-14; an ANS run of
+  4 epochs with oracle_history gave identical decisions, damage, and T).
+  `routing.deliver` takes the engine (default numpy); `transition.py` passes
+  `DamageConfig.delivery`.
+- `damage.py`: `benign_baseline` computes the attack-free delivery once per
+  topology; `evaluate_damage` takes it as an optional argument (it was
+  recomputed for every plan). `benign_loss_bound`: an upper bound on a plan's
+  benign loss from the routes' offered loads alone (proportional sharing: per
+  overloaded link, benign load x (1 - capacity / offered load); max-min: load
+  beyond capacity), plus 1e-7 for the loss model's convergence tolerance.
+- `recon/oracle.py`: `benign_oracle_plan` reuses the baseline and, when τ is
+  measured by benign loss (D1), skips a link whose bound cannot beat the best
+  so far by more than `zero_tolerance`. Links are still visited in ranking
+  order, so ties are broken as before.
+- Speed of one oracle call against the original: sprint 17x, ANS 18x, CRL 10x,
+  bellCanada 12x, surfNet 17x (27.3 s to 1.6 s); same target on all five.
+- `docs/references.md` (NumPy). Tests in `tests/test_d26_speedups.py`: numpy
+  and Python delivery agree under both sharing rules; the bound is never below
+  the real loss; the oracle's choice equals trying every link with the
+  original loop.
+- The oracle τ and oracle_history studies were stopped and restarted with this
+  code (their earlier attempts wrote no results).
+
 ## 2026-12-08: Figures and tables read studies that are still running
 
 Requested by the user, because one network (probably surfNet) of the oracle τ

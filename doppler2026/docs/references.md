@@ -54,10 +54,10 @@ source), `to identify` (the right source is not yet known).
 | POT (Python Optimal Transport) 0.9.7 | Exact earth mover's distance inside GraphRicciCurvature | R. Flamary et al., "POT: Python Optimal Transport", *Journal of Machine Learning Research*, 2021 | unverified |
 | NetworKit 11.2 | Shortest paths inside GraphRicciCurvature | C. L. Staudt, A. Sazonovs, H. Meyerhenke, "NetworKit: A tool suite for large-scale complex network analysis", *Network Science*, 2016 | unverified |
 | python-louvain 0.16 | Required by GraphRicciCurvature's import; its community detection is not used | Not cited (not used) | — |
-| HiGHS / highspy | Solving the MILP and LPs; the candidate pool MILP (`candidates.py`) | Q. Huangfu and J. A. J. Hall, "Parallelizing the dual revised simplex method", *Mathematical Programming Computation*, 2018 | unverified |
+| HiGHS / highspy | Solving the MILP and LPs; the candidate pool MILP (`candidates.py`); the flow-feasibility LP of each listed link set (`studies/exhaustive_candidates.py`) | Q. Huangfu and J. A. J. Hall, "Parallelizing the dual revised simplex method", *Mathematical Programming Computation*, 2018 | unverified |
 | NetworkX | Graphs, shortest paths (ECMP via `all_shortest_paths`), GML loading; 2-edge-connectivity (`is_k_edge_connected`, `filters.py`) | A. Hagberg, D. Schult, P. Swart, "Exploring network structure, dynamics, and function using NetworkX", SciPy Conference 2008 | unverified |
 | SciPy | Sparse matrices, MCF LP in the TE engine | P. Virtanen et al., "SciPy 1.0: fundamental algorithms for scientific computing in Python", *Nature Methods*, 2020 | unverified |
-| NumPy | Seeded random draws (gravity masses, random attacker) | C. R. Harris et al., "Array programming with NumPy", *Nature*, 2020 | unverified |
+| NumPy | Seeded random draws (gravity masses, random attacker); the vectorised loss model (`onset.te.engine._capacity_constrained_delivery_numpy`, `DamageConfig.delivery = "numpy"`) | C. R. Harris et al., "Array programming with NumPy", *Nature*, 2020 | unverified |
 | TMgen (vendored, `vendor/TMgen`) | Optional gravity TM generation | Software repository; cite by URL and version | to identify |
 
 ## Datasets

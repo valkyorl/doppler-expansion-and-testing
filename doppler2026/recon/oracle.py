@@ -150,14 +150,21 @@ def benign_oracle_plan(
     and keeps the plan with the most damage (``damage.tau_measure``). A
     later candidate must beat the best so far by more than
     ``damage.zero_tolerance``, so near-ties keep the ranking order.
+
+    Two speed-ups leave the choice unchanged (2026-12-08): the attack-free
+    delivery is computed once, not once per link; and when the measure is
+    benign loss, a link whose cheap upper bound (``benign_loss_bound``)
+    cannot beat the best so far is skipped without running the loss model.
     """
     # Imported here because ``damage`` imports this module.
-    from ..damage import evaluate_damage
+    from ..damage import benign_baseline, benign_loss_bound, evaluate_damage
 
     ranking = rank_links(topology, attack, routing)
     if not ranking:
         raise ValueError("No link carries traffic between attacker endpoints")
     tid = topology_id or compute_topology_id(topology)
+    baseline = benign_baseline(topology, benign, routing, damage)
+    prune = damage.tau_measure == "benign_loss"
     best: AttackPlan | None = None
     best_damage = -math.inf
     for candidate in ranking:
@@ -168,7 +175,16 @@ def benign_oracle_plan(
             topology_id=tid,
             target=candidate.link,
         )
-        report = evaluate_damage(topology, benign, plan, routing, damage)
+        if (
+            prune
+            and best is not None
+            and benign_loss_bound(topology, plan, routing, damage, baseline)
+            <= best_damage + damage.zero_tolerance
+        ):
+            continue  # cannot replace the best: its damage is at most the bound
+        report = evaluate_damage(
+            topology, benign, plan, routing, damage, baseline=baseline
+        )
         value = report.measure(damage.tau_measure)
         if value > best_damage + damage.zero_tolerance:
             best, best_damage = plan, value

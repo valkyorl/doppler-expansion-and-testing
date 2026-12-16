@@ -108,18 +108,26 @@ def route(
     }
 
 
+DELIVERY_ENGINE = "numpy"
+"""Default implementation of the loss model (``DamageConfig.delivery``)."""
+
+
 def deliver(
     graph: nx.DiGraph,
     flows: Mapping[object, tuple[Pair, float]],
     routes: Mapping[Pair, list[Route]],
     sharing: str = "proportional",
+    engine: str = DELIVERY_ENGINE,
 ) -> FlowDelivery:
     """Push labelled flows along ``routes``; see ``onset.te.deliver_flows``.
 
     ``sharing`` is how overloaded links divide capacity
-    (``DamageConfig.sharing``).
+    (``DamageConfig.sharing``). ``engine`` is ``"numpy"`` (default since
+    2026-12-08, much faster) or ``"python"`` (the engine's original loop); the
+    two give the same loss model and differ only in floating-point rounding
+    (``DamageConfig.delivery``).
     """
-    return deliver_flows(graph, flows, routes, sharing=sharing)
+    return deliver_flows(graph, flows, routes, sharing=sharing, engine=engine)
 
 
 def all_pair_routes(

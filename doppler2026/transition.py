@@ -156,7 +156,7 @@ def _state(
     directed_graph = directed(graph)
     routes = route(directed_graph, demands, routing)
     flows = {p: (p, a) for p, a in demands.items()}
-    delivery = deliver(directed_graph, flows, routes, damage.sharing)
+    delivery = deliver(directed_graph, flows, routes, damage.sharing, damage.delivery)
     mlu = max(
         (
             load / directed_graph.edges[e]["capacity"]

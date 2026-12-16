@@ -146,6 +146,10 @@ class DamageConfig:
     "the attack begins to affect benign traffic" for the fifth §3.4 measure,
     the budget needed to disrupt (decision D14). The default, one millionth,
     is "any loss" while staying above numerical noise in the loss model.
+    ``delivery``: which implementation of the loss model runs: ``"numpy"``
+    (default since 2026-12-08) or ``"python"`` (the original loop). Same
+    model; results agree up to floating-point rounding. Not a scientific
+    choice.
     """
 
     tau_measure: str = "benign_loss"
@@ -155,10 +159,13 @@ class DamageConfig:
     zero_tolerance: float = 1e-9
     sharing: str = "proportional"
     disruption_level: float = 1e-6
+    delivery: str = "numpy"
 
     def __post_init__(self) -> None:
         if self.sharing not in ("proportional", "max_min"):
             raise ValueError("sharing must be 'proportional' or 'max_min'")
+        if self.delivery not in ("numpy", "python"):
+            raise ValueError("delivery must be 'numpy' or 'python'")
         if self.tau_measure not in DAMAGE_MEASURES:
             raise ValueError(
                 f"tau_measure must be one of {DAMAGE_MEASURES}, got {self.tau_measure!r}"

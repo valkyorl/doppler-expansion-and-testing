@@ -30,8 +30,9 @@ of Eq. 8, start to cost benign traffic (decision D14).
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 
 import networkx as nx
@@ -49,8 +50,132 @@ from .model import (
     RoutingConfig,
 )
 from .recon.oracle import fresh_oracle_plan
-from .routing import deliver, directed, route
+from .routing import TRAFFIC_INDEPENDENT, deliver, directed, route
 from .topology import topology_id as compute_topology_id
+
+
+@dataclass(frozen=True)
+class BenignBaseline:
+    """Benign traffic delivered with no attack running, on one topology.
+
+    The same for every plan evaluated on that topology with the same benign
+    demand, routing, and damage settings, so a caller that evaluates many plans
+    (the benign-aware oracle tries every link) computes it once and passes it
+    to ``evaluate_damage``. Only a speed-up: the result is unchanged.
+    """
+
+    benign: dict[Pair, float]
+    """The benign demands, zero entries dropped."""
+    delivered: float
+    """Benign traffic delivered with no attack."""
+    loads: dict = field(default_factory=dict)
+    """Load each directed link is offered by benign traffic alone."""
+
+
+def benign_baseline(
+    topology: nx.Graph,
+    benign: Mapping[Pair, float],
+    routing: RoutingConfig,
+    config: DamageConfig,
+) -> BenignBaseline:
+    """The attack-free delivery of ``benign`` on ``topology`` (see ``BenignBaseline``)."""
+    graph = directed(topology)
+    benign = {pair: amount for pair, amount in benign.items() if amount > 0}
+    if not benign:
+        return BenignBaseline(benign, 0.0)
+    delivery = deliver(
+        graph,
+        {("benign", p): (p, a) for p, a in benign.items()},
+        route(graph, benign, routing),
+        config.sharing,
+        config.delivery,
+    )
+    return BenignBaseline(
+        benign, sum(delivery.delivered.values()), dict(delivery.expected_loads)
+    )
+
+
+def _with_attack(
+    graph: nx.DiGraph, benign: Mapping[Pair, float], plan: AttackPlan, routing
+) -> tuple[dict[Pair, float], dict[Pair, float], dict]:
+    attack = plan.demands()
+    combined = dict(benign)
+    for pair, amount in attack.items():
+        combined[pair] = combined.get(pair, 0.0) + amount
+    return attack, combined, route(graph, combined, routing)
+
+
+BOUND_SLACK = 1e-7
+"""Added to ``benign_loss_bound`` to cover the loss model's convergence
+tolerance (relative 1e-10 per link), so the bound stays an upper bound."""
+
+
+def benign_loss_bound(
+    topology: nx.Graph,
+    plan: AttackPlan,
+    routing: RoutingConfig,
+    config: DamageConfig,
+    baseline: BenignBaseline,
+) -> float:
+    """An upper bound on ``evaluate_damage(...).benign_loss``, without the loss model.
+
+    Uses only the loads the routes offer each link (no fixed point). Drops at
+    earlier links only lower what arrives at a link, so offered loads are
+    upper bounds on arriving ones. Then, per link with offered load L over
+    capacity c:
+
+    - proportional sharing: every flow loses the same fraction, at most
+      1 - c / L, so benign traffic dropped there is at most
+      (benign load) x (1 - c / L);
+    - max-min sharing: at most L - c is dropped in all.
+
+    Each dropped unit is dropped once, so the sum over links bounds the benign
+    traffic dropped, and benign loss is at most (benign delivered without the
+    attack - (benign routed - that sum)) / benign offered. The benign-aware
+    oracle uses it to skip links that cannot beat its best so far
+    (``recon/oracle.py``); the choice is unchanged.
+    """
+    graph = directed(topology)
+    offered = sum(baseline.benign.values())
+    if not offered:
+        return 0.0
+    attack, combined, routes = _with_attack(graph, baseline.benign, plan, routing)
+    if routing.te_method in TRAFFIC_INDEPENDENT:
+        # Benign routes are the same with or without the attack.
+        benign_loads = baseline.loads
+        loads = defaultdict(float, benign_loads)
+        flows = attack.items()
+    else:
+        benign_loads = _loads(routes, baseline.benign.items())
+        loads = defaultdict(float)
+        flows = combined.items()
+    for edge, load in _loads(routes, flows).items():
+        loads[edge] += load
+    dropped = 0.0
+    for edge, load in loads.items():
+        capacity = graph.edges[edge]["capacity"]
+        if load > capacity:
+            dropped += (
+                benign_loads.get(edge, 0.0) * (1.0 - capacity / load)
+                if config.sharing == "proportional"
+                else load - capacity
+            )
+    routed = sum(
+        amount * sum(probability for _, probability in routes.get(pair, []))
+        for pair, amount in baseline.benign.items()
+    )
+    return (baseline.delivered - (routed - dropped)) / offered + BOUND_SLACK
+
+
+def _loads(routes, flows) -> dict:
+    """Load each directed link is offered by ``flows`` ((pair, amount) items)."""
+    loads: dict = defaultdict(float)
+    for pair, amount in flows:
+        for path, probability in routes.get(pair, []):
+            share = amount * probability
+            for edge in pairwise(path):
+                loads[edge] += share
+    return loads
 
 
 def evaluate_damage(
@@ -59,30 +184,27 @@ def evaluate_damage(
     plan: AttackPlan,
     routing: RoutingConfig,
     config: DamageConfig,
+    *,
+    baseline: BenignBaseline | None = None,
 ) -> DamageReport:
-    """Damage of ``plan`` on ``topology`` with ``benign`` traffic present."""
-    graph = directed(topology)
-    benign = {pair: amount for pair, amount in benign.items() if amount > 0}
-    attack = plan.demands()
-    combined = dict(benign)
-    for pair, amount in attack.items():
-        combined[pair] = combined.get(pair, 0.0) + amount
+    """Damage of ``plan`` on ``topology`` with ``benign`` traffic present.
 
-    # Routes with the attack running, and the attack-free baseline.
-    routes = route(graph, combined, routing)
-    baseline_routes = route(graph, benign, routing) if benign else {}
+    ``baseline``: the attack-free delivery from ``benign_baseline`` for this
+    same topology, benign demand, routing, and ``config``; computed here when
+    not given.
+    """
+    graph = directed(topology)
+    if baseline is None:
+        baseline = benign_baseline(topology, benign, routing, config)
+    benign = baseline.benign
+    # Routes with the attack running (with MCF they react to the attack).
+    attack, _, routes = _with_attack(graph, benign, plan, routing)
 
     flows: dict[object, tuple[Pair, float]] = {
         ("benign", pair): (pair, amount) for pair, amount in benign.items()
     }
     flows.update({("attack", pair): (pair, amount) for pair, amount in attack.items()})
-    with_attack = deliver(graph, flows, routes, config.sharing)
-    without_attack = deliver(
-        graph,
-        {("benign", p): (p, a) for p, a in benign.items()},
-        baseline_routes,
-        config.sharing,
-    )
+    with_attack = deliver(graph, flows, routes, config.sharing, config.delivery)
 
     utilization = {
         edge: load / graph.edges[edge]["capacity"]
@@ -97,7 +219,7 @@ def evaluate_damage(
     delivered_with = sum(
         v for label, v in with_attack.delivered.items() if label[0] == "benign"
     )
-    delivered_without = sum(without_attack.delivered.values())
+    delivered_without = baseline.delivered
     attack_delivered = sum(
         v for label, v in with_attack.delivered.items() if label[0] == "attack"
     )
