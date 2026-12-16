@@ -10,12 +10,10 @@ For one network and epoch of a study run (Doppler mode), draws:
   old (history) plan and the fresh plan the same attacker would build by
   re-measuring it (Eq. 1). Added links are dashed, removed links dotted grey.
 
-Benign demand, attack settings, routing, and measurement seeds are those of the
-run (its ``config.json``): the history plan learned at epoch s uses seed s, the
-fresh plan seed t + 1, as in the controller (I21). The plans and damage are
-recomputed (deterministically) with the attacker the run's defender used
-(``SecurityConfig.history_mechanism``: traceroute, or the benign-aware oracle in
-the oracle_history variant), and the script checks that each candidate's T
+Benign demand, attack settings, and routing are those of the run (its
+``config.json``). The plans and damage are
+recomputed (deterministically) with the benign-aware oracle, the defender's
+attacker since D35 (runs that used traceroute τ are refused), and the script checks that each candidate's T
 matches the stored value in ``candidates.csv``. Supported only for epochs before
 Doppler's first move, while every history plan was learned on the original
 topology.
@@ -67,6 +65,15 @@ def _controller_config(run_dir: Path, network: str) -> ControllerConfig:
     values = next(r for r in runs if r["network"] == network and r["mode"] == "doppler")
     values = dict(values)
     defender = values.pop("defender")
+    # Runs before 2026-12-16 record which attacker filled the history. τ is
+    # now always oracle against oracle (D35): such runs can be redrawn, while
+    # runs with traceroute τ cannot be rebuilt by the current code.
+    mechanism = defender.get("security", {}).pop("history_mechanism", None)
+    if mechanism not in (None, "oracle_benign"):
+        raise SystemExit(
+            f"This run computed τ between {mechanism} plans, which the current "
+            "code no longer does (D35); use the git commit in its config.json"
+        )
     known = {f.name for f in fields(ControllerConfig)}
     return ControllerConfig(
         **{k: v for k, v in values.items() if k in known and k != "defender"},
@@ -220,18 +227,13 @@ def main() -> None:
     attack = attack_config(original, security)
     first = max(0, epoch - security.history_length)
 
-    def plan_for(topology, seed):
-        # The run's own attacker for the defender's plans: traceroute by
-        # default, the benign-aware oracle for the oracle_history variant.
-        return defender_history_plan(
-            topology, benign, attack, routing, damage, security, seed=seed
-        )
+    def plan_for(topology):
+        # The defender's plans: the benign-aware oracle's (D35).
+        return defender_history_plan(topology, benign, attack, routing, damage)
 
-    history = [plan_for(original, s) for s in range(first, epoch)]
-    oracle = security.history_mechanism != "traceroute"
-    fresh_label = (
-        "Fresh plan, oracle on candidate" if oracle else ("Fresh plan, re-measured")
-    )
+    # One history plan per earlier epoch; all on G_0, so all the same plan.
+    history = [plan_for(original) for _ in range(first, epoch)]
+    fresh_label = "Fresh plan, oracle on candidate"
     positions = {
         v: (d["Longitude"], d["Latitude"]) for v, d in original.nodes(data=True)
     }
@@ -258,7 +260,7 @@ def main() -> None:
         graph = cand.build_topology(
             original, links, cand.link_capacities(original, links)
         )
-        fresh = plan_for(graph, epoch + 1)
+        fresh = plan_for(graph)
         fresh_loss = evaluate_damage(graph, benign, fresh, routing, damage).benign_loss
         # T is the largest τ over the history (Eq. 21); draw the plan that sets it.
         ratios = []
@@ -333,8 +335,8 @@ def main() -> None:
 
     (out / "index.md").write_text(
         f"# {network}, epoch {epoch}: candidates that reached the security filter\n\n"
-        f"Run {study}/{run_dir.name}. Defender's attacker: "
-        f"{security.history_mechanism}. Old plan: the history plan that sets T "
+        f"Run {study}/{run_dir.name}. Defender's attacker: the benign-aware "
+        "oracle (D35). Old plan: the history plan that sets T "
         "(Eq. 21); fresh plan: the same attacker on the candidate. "
         "Damage: share of benign traffic lost.\n\n"
         "| Rank | T(G') | Old plan damage | Fresh plan damage | Old target "

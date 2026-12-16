@@ -9,12 +9,15 @@ One epoch t, with the network in topology G_t (PLAN §2):
    τ(A_{t-L}, G_t) = D(A_{t-L}, G_t) / D(A_t, G_t) (Eq. 1: A_t is the plan
    built "with current knowledge of" G_t). Nothing is logged while t < L.
 2. History: the h states before the current one, G_{t-1} ... G_{t-h}, with
-   the plans learned on them (Eq. 19-20, D30). This relies on the assumption
+   the plan the defender assumes was learned on each: the benign-aware
+   oracle's plan (Eq. 19-20, D30, D35). τ compares it with the oracle's plan
+   on the candidate (oracle against oracle, D35). This relies on the assumption
    L >= 2: the topology chosen now, G_{t+1}, is attacked with A_{t+1-L},
    which is then in the history. With L = 1 it would be A_t, learned on G_t,
    which Eq. 19 leaves out, so Doppler runs refuse L < 2. At epoch 0 the
-   history is empty and Doppler stays on G_0 (D32). The defender's model of
-   the attacker is the same attacker (I18).
+   history is empty and Doppler stays on G_0 (D32). The defender models a
+   stronger attacker (the oracle) than the one that attacks (traceroute), so
+   I18 no longer holds (D35).
 3. Defender (``mode = "doppler"``): feasible links, candidate pool around G_t,
    operational filter, security filter T(G') <= τ_max, and random selection
    from the acceptable subset (§4.4-4.11; ``defender_step``). Without a safe
@@ -226,7 +229,6 @@ def defender_step(
                 routing,
                 damage,
                 config.security,
-                seed=epoch + 1,
                 vulnerability_reference=vulnerability_reference,
             )
             row.update(
@@ -293,10 +295,11 @@ def defender_step(
 
     if pairwise and len(safe) > 1:
         ids = sorted(safe)
+        # A_i is the oracle's plan on G_i, as in the history (I16, D35).
         members = [
             (
                 safe[t][0],
-                history_plan(safe[t][0], attack, routing, config.security, seed=epoch),
+                defender_history_plan(safe[t][0], benign, attack, routing, damage),
             )
             for t in ids
         ]
@@ -307,7 +310,6 @@ def defender_step(
             routing,
             damage,
             config.security,
-            seed=epoch + 1,
         ):
             transfer_rows.append(
                 {
@@ -411,19 +413,14 @@ def run(config: ControllerConfig, *, progress=None) -> RunResult:
         # decision: Eq. 19 holds G_{t-1} ... G_{t-h} (D30).
         plan = history_plan(current, attack, routing, defender.security, seed=epoch)
         plans.append(plan)
-        # The defender's history holds the plan it assumes was learned (D7):
-        # the attacker's own plan by default (I18), or another mechanism's.
-        known = (
-            plan
-            if defender.security.history_mechanism == "traceroute"
-            else defender_history_plan(
-                current, benign, attack, routing, damage, defender.security, seed=epoch
-            )
-        )
+        # The defender's history holds the plan it assumes was learned: the
+        # benign-aware oracle's, not the attacker's traceroute plan (D35).
+        known = defender_history_plan(current, benign, attack, routing, damage)
         entry = history_entry(current, known, benign, routing, damage)
         if epoch == 0:
-            # The attacker's damage on the original topology: the reference
-            # of the optional vulnerability limit.
+            # The oracle's damage on the original topology: the reference of
+            # the optional vulnerability limit (its fresh-plan damage is the
+            # oracle's too, D35).
             reference_damage = entry.own_damage
 
         row = {

@@ -2,8 +2,8 @@
 
 For each network, starting from its original topology G_0:
 
-1. The attacker measures G_0 by traceroute and learns plan A_0 (D7, D26).
-   The history is [(G_0, A_0)]: candidates are checked against the plan
+1. The defender assumes plan A_0, the benign-aware oracle's plan on G_0
+   (D35; traceroute until 2026-12-16). The history is [(G_0, A_0)]: candidates are checked against the plan
    for the running topology. This one-epoch check predates D30's switch to
    the Eq. 19 history (2026-11-10), under which epoch 0 has no history and
    the controller stays on G_0 (D32); it is kept as it was so its runs stay
@@ -12,12 +12,11 @@ For each network, starting from its original topology G_0:
 3. The MILP enumerates up to K candidates around G_0 (§4.10-4.11, D22, D23).
 4. Operational filter with the network's routing (§4.6-4.7, D5, D19, D20).
 5. Security filter: T(G') = max τ(A_i, G') <= τ_max (Eq. 21-22) on the
-   candidates that passed step 4. τ's fresh plan is the same attacker
-   re-measuring G' (O3 option e), with the next epoch's seed: the attacker
-   measures again after the change.
+   candidates that passed step 4. τ's fresh plan is the oracle's
+   plan on G' (O3 option e, D35).
 6. Selection: rank the safe pool by the secondary objective and pick at
    random from the acceptable subset (§4.11, D9, D24).
-7. Pairwise τ(A_i, G_j) over the safe pool (§4.9, Eq. 24).
+7. Pairwise τ(A_i, G_j) over the safe pool (§4.9, Eq. 24), with oracle plans.
 
 The defender uses the true benign demand as its estimate D_t (D27).
 
@@ -51,7 +50,12 @@ from ..feasibility import FeasibilityConfig
 from ..filters import OperationalConfig
 from ..model import DamageConfig, RoutingConfig
 from ..results import new_run_dir, write_config, write_csv
-from ..security import SecurityConfig, attack_config, history_entry, history_plan
+from ..security import (
+    SecurityConfig,
+    attack_config,
+    defender_history_plan,
+    history_entry,
+)
 from ..selection import SelectionConfig
 from ..topology import load_topology, topology_id
 from ..traffic import benign_demand
@@ -67,7 +71,7 @@ class DefenderEpochConfig:
     benign_utilization: float = 0.5
     benign_seed: int = 1
     epoch: int = 0
-    """Epoch number; the history attacker's measurement seed (D26)."""
+    """Epoch number (used in the output; the oracle needs no measurement seed)."""
     seed: int = 0
     """Seed of the random selection (the MILP weights use ``candidates.seed``)."""
     feasibility: FeasibilityConfig = field(default_factory=FeasibilityConfig)
@@ -102,9 +106,10 @@ def run_network(name: str, config: DefenderEpochConfig) -> tuple[dict, list, lis
     )
     attack = attack_config(original, config.security)
 
-    # 1. The attacker's plan on the current (original) topology.
-    plan = history_plan(
-        original, attack, config.routing, config.security, seed=config.epoch
+    # 1. The plan the defender assumes was learned on the current (original)
+    # topology: the benign-aware oracle's (D35).
+    plan = defender_history_plan(
+        original, benign, attack, config.routing, config.damage
     )
     history = [history_entry(original, plan, benign, config.routing, config.damage)]
 

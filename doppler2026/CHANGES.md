@@ -5,6 +5,107 @@ outside this folder, gets an entry here: what changed, why, and which issue it
 addresses. Newest entries first. Changes up to version zero (2026-11-04) are
 in the v0 change log, `doppler2026/archive/v0/CHANGES.md` in the git tag `v0`.
 
+## 2026-12-16: τ is oracle against oracle (D35); traceroute τ removed
+
+Decided by the user: Doppler's candidate decisions use τ between the
+benign-aware oracle's plans. τ between traceroute plans should no longer be
+considered. The attackers that measure Doppler's effectiveness are unchanged:
+the attack that runs each epoch is still the traceroute attacker's, and the
+reconnaissance experiments still compare every attacker. Recorded as D35 in
+`docs/decisions.md`. It replaces D7 and I18 (the defender now assumes a
+stronger attacker than the one that attacks), restricts D26 to the running
+attack, and changes I16 and D28. D15 (what the oracle knows) now decides which
+topologies are accepted.
+
+- `security.py`: the `oracle_history` variant promoted.
+  - `defender_history_plan` always returns the benign-aware oracle's plan, and
+    takes no config or seed.
+  - `fresh_plan_like` builds the oracle's plan and refuses any other mechanism
+    with a `ValueError` (it used to re-measure traceroute).
+  - `SecurityConfig.history_mechanism` and `HISTORY_MECHANISMS` removed. The
+    oracle measures nothing, so the unused measurement `seed` is removed from
+    `fresh_plans`, `security_check`, and `pairwise_transferability`.
+  - Docstrings updated.
+- `controller.py`: the history is always filled with the oracle's plan. The
+  pairwise τ of the safe pool (Eq. 24) uses oracle plans; it used traceroute
+  plans before. Unchanged: the running attack (`history_plan`), and its logged
+  stale/fresh damage and running τ.
+- `experiments/defender_epoch.py`: the one-epoch check uses the oracle's plan
+  as its history (it used traceroute).
+- Deleted:
+  - `variants/oracle_history.py` (promoted);
+  - `studies/oracle_tau_original.py` and
+    `studies/oracle_history_one_spare_no_link_loss_original.py` (their
+    questions are settled, or they duplicate `one_spare_no_link_loss_original`).
+
+  All three are in git history up to `52f6085`. `variants/README.md` and
+  `studies/README.md` note the removal. Studies listed there that ran before
+  today used traceroute τ.
+- `studies/exhaustive_candidates.py`, `studies/candidate_methods.py`: one
+  defender (oracle τ). The traceroute reference values are dropped from
+  `reference.json`, and the per-τ pool plumbing from `candidate_methods`. New
+  runs compute oracle τ only, with the same column names as before.
+- `figures/fig_exhaustive_candidates.py`, `figures/fig_candidate_methods.py`:
+  draw oracle τ only. The traceroute columns of older runs are ignored, and
+  the "real attack" column is dropped from the exhaustive table.
+  `figures/fig_candidate_graphs.py` uses oracle plans, redraws runs that used
+  oracle τ, and refuses runs that used traceroute τ (it can no longer rebuild
+  their plans). Regenerated from the existing runs, without rerunning, as the
+  user chose: the synthetic10 `by-tau-L`, CRL and bellCanada `two-changes`,
+  and surfNet `first-2026-12-16` outputs. The stale traceroute map images and
+  the traceroute methods figure in `figures/out/` were deleted.
+- Tests:
+  - `test_d26_defender.py` builds its histories from oracle plans and checks
+    that oracle and traceroute plans are refused.
+  - `test_d26_studies.py`: the variant tests are replaced by
+    `test_history_holds_oracle_plans_while_traceroute_attacks`.
+  - 161 pass.
+- Docs: `docs/decisions.md` (D35; D7, D26, D28, I16, I18, and the D15 review
+  note annotated), `docs/paper_map.md`, `README.md` (run time).
+
+## 2026-12-16: Study comparing candidate generation methods (skeleton)
+
+Requested by the user: compare ways of generating the candidate pool, starting
+with Doppler's own MILP and random candidates that do not minimize changes,
+with T(G'), stretch, and benign disruption against the number of changes.
+Doppler itself is unchanged.
+
+- New `studies/candidate_methods.py`. Epoch-1 state of `exhaustive_candidates`
+  (reused), `one_spare` + `no_link_loss`, both τ. Methods: `doppler`
+  (`candidates.generate` as the controller calls it), `random_local` and
+  `random_expanded` (the same MILP and constraints with random-sign change
+  weights U(-1, 1) and no MLU term, over the local L or all of E*). Random-sign
+  was the user's choice. It is not a uniform sample of the candidate space and
+  favours large changes. 4 pools per method (K = 50, T_opt = 60 s each). Benign
+  disruption with no attack against G_0 is a new measure, defined by the user's
+  request: mean extra path length in km, share of traffic on a longer path,
+  benign loss, and share of traffic over links above U_max.
+- New `figures/fig_candidate_methods.py` (per τ, one column per method: fates,
+  T, stretch, extra km, longer-path share against links changed) and a summary
+  table as `.md`, `.tex`, and `.pdf`.
+- `figures/common.py`: new `save_table_pdf` (additive), so tables can be
+  delivered as PDF (the user's preferred format).
+- Tests: `test_benign_disruption_measures_extra_distance_and_loss` and
+  `test_random_sign_pool_is_distinct_within_transponders`. `docs/results_schema.md`,
+  `studies/README.md`, and `docs/references.md` updated (HiGHS use; Matplotlib,
+  which was missing, added).
+- Run `first-2026-12-16` on surfNet (8 min):
+  - Doppler: 1-2 changes; 49 distinct candidates for traceroute τ and 51
+    for oracle τ over 4 pools. The four seeds find nearly the same candidates,
+    and every pool stopped at the 60 s limit with 41-47 candidates while six
+    ran in parallel; alone, one fills 50 in about 37 s.
+  - Doppler under traceroute τ: no candidate is safe (lowest T 0.95).
+  - Doppler under oracle τ: 3 are safe, all single additions at PoP 19 (+19-38,
+    +19-31, +19-36; T 0.40-0.47). Their fresh oracle damage is 10.2-10.8%,
+    against 10.1% on G_0.
+  - Random-sign: 32-56 changes (local L) and 73-112 (E*), on 68 links. Not
+    one candidate passes the operational filter: the largest stretch is 12 to
+    133, and mean path length rises by about 45-50 km over G_0's 157 km. Under
+    oracle τ, 134 of 168 (local) and 144 of 170 (E*) are τ-safe: the old plan's
+    damage falls to about 1.5%, but a fresh oracle still does 9-11%. Under
+    traceroute τ, only 4 and 18 are τ-safe. No candidate of any method lost
+    benign traffic or loaded a link above U_max.
+
 ## 2026-12-09: Exhaustive study on bellCanada and CRL (at most 2 changes)
 
 Requested by the user: within the MILP's reach, are there oracle-safe

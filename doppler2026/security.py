@@ -11,12 +11,12 @@ and keeps G' only if T(G') <= τ_max (Eq. 22).
 τ is the transferability of Eq. 1, computed by ``damage.relative_damage``:
 the stale plan's damage on G' divided by the damage of A*_{G'}, "an attack
 plan constructed with current knowledge of topology G'". A*_{G'} is built by
-the same mechanism as the stale plan, with the same measurement settings,
-from fresh measurements of G' (open issue O3, option e). So a plan on the
-unchanged topology it was learned on has τ = 1, and τ_max = 0.5 means "the
-stale plan does at most half the damage the attacker would do by measuring
-again". τ can exceed 1 (a measured attacker is not optimal, and a stale plan
-can beat a fresh one); values are stored unclipped.
+the same mechanism as the stale plan (open issue O3, option e), which is the
+benign-aware oracle (decision D35 below). So a plan on the unchanged topology
+it was learned on has τ = 1, and τ_max = 0.5 means "the stale plan does at
+most half the damage the attacker would do with up-to-date knowledge". τ can
+exceed 1 (the oracle is optimal for one target link only, and a stale plan can
+beat a fresh one); values are stored unclipped.
 
 When the fresh plan does no damage (D2, rule ``"zero_or_inf"``): τ = 0 and
 the candidate is attack-immune if the stale plan does no damage either;
@@ -29,16 +29,20 @@ files. It is off by default (D28): the benign-aware oracle simulates one
 attack per link, which made it about 97% of the filter's time on bellCanada,
 and it does not change which candidates pass.
 
-Which attacker fills the history (D7, D26): the traceroute attacker of
-§3.1.2, following §4.8 ("applying the reconnaissance-to-attack procedure
-from Section 3 to each network state"), measured with every PoP as a
-vantage point and 10% silent routers, with a fresh measurement seed per
-network state. Attack budget R_A (D21): 2x the median link capacity of the
-original topology, N_A = 10 pairs (D4).
+Which attacker fills the history (D35, replacing D7 and D26 for the
+history): the benign-aware oracle (D15), which knows the true topology,
+routing, and benign demand. τ compares the oracle's plan on a past topology
+with the oracle's plan on the candidate (oracle against oracle). The user
+decided on 2026-12-16 that this is how τ is computed; τ between traceroute
+plans is no longer used. The attack that actually runs each epoch is still the
+traceroute attacker's (``history_plan``, §3.1.2, D26), so the defender's
+model of the attacker is not the attacker (I18 no longer holds). Attack
+budget R_A (D21): 2x the median link capacity of the original topology,
+N_A = 10 pairs (D4).
 
 Diversity (§4.9, Eq. 23-24): for the members G_i, G_j of the safe pool S_t,
-τ(A_i, G_j) with A_i the plan learned on G_i and A*_j a fresh plan learned on
-G_j. Low off-diagonal values mean the pool is attack-distinct; clusters of
+τ(A_i, G_j) with A_i the oracle's plan on G_i and A*_j the oracle's plan on
+G_j (I16, now with the oracle). Low off-diagonal values mean the pool is attack-distinct; clusters of
 high values mean several members expose the same effective plan.
 """
 
@@ -68,8 +72,8 @@ from .recon.oracle import MECHANISM as ORACLE_MECHANISM
 from .routing import directed, link_shares, route
 from .topology import topology_id as compute_topology_id
 
-HISTORY_MECHANISMS = ("traceroute", BENIGN_MECHANISM)
-"""Attackers the defender may assume for its history (``history_mechanism``)."""
+HISTORY_MECHANISM = BENIGN_MECHANISM
+"""The attacker the defender assumes for its history and τ (D35)."""
 
 
 @dataclass(frozen=True)
@@ -97,14 +101,6 @@ class SecurityConfig:
     on G' may be at most this multiple of a reference, the attacker's damage
     on the original topology. ``None`` (default since the 2026-11-10
     baseline; v0 had 1.0) turns it off."""
-    history_mechanism: str = "traceroute"
-    """The attacker the defender assumes when it fills its history (D7):
-    ``"traceroute"`` (default; the attacker that attacks, I18) or
-    ``"oracle_benign"``, the benign-aware oracle (D15), for the
-    ``oracle_history`` variant. τ's fresh plan is always the same mechanism as
-    the history plan (O3 option e), so ``"oracle_benign"`` compares an oracle's
-    old plan with an oracle's fresh plan. The attack that runs each epoch is
-    the traceroute attacker's either way."""
     oracle_comparisons: bool = False
     """Also compare every plan against both oracles' fresh plans (extra columns).
 
@@ -116,8 +112,6 @@ class SecurityConfig:
             raise ValueError("history_length must be at least 1")
         if self.tau_max < 0:
             raise ValueError("tau_max must be non-negative")
-        if self.history_mechanism not in HISTORY_MECHANISMS:
-            raise ValueError(f"history_mechanism must be one of {HISTORY_MECHANISMS}")
 
 
 @dataclass(frozen=True)
@@ -180,7 +174,11 @@ def history_plan(
     *,
     seed: int,
 ) -> AttackPlan:
-    """The plan the attacker learns on ``topology`` by traceroute (D7, D26)."""
+    """The plan the attacker learns on ``topology`` by traceroute (D26).
+
+    The attack that runs each epoch. It no longer enters the defender's history
+    or τ (D35).
+    """
     observation = traceroute.simulate(
         topology,
         routing,
@@ -197,26 +195,21 @@ def defender_history_plan(
     attack: AttackConfig,
     routing: RoutingConfig,
     damage: DamageConfig,
-    config: SecurityConfig,
-    *,
-    seed: int,
 ) -> AttackPlan:
-    """The plan the defender assumes the attacker learned on ``topology`` (D7).
+    """The plan the defender assumes was learned on ``topology``: the oracle's (D35).
 
-    The traceroute attacker's plan (``history_plan``), or with
-    ``history_mechanism = "oracle_benign"`` the benign-aware oracle's plan,
-    which needs no measurement and ignores ``seed``.
+    The benign-aware oracle's plan (D15). It needs no measurement, so it has no
+    seed. Used for the history (Eq. 19-20), τ's fresh plan (Eq. 1), and the
+    pool's pairwise τ (Eq. 24).
     """
-    if config.history_mechanism == BENIGN_MECHANISM:
-        return benign_oracle_plan(
-            topology,
-            benign,
-            attack,
-            routing,
-            damage,
-            topology_id=compute_topology_id(topology),
-        )
-    return history_plan(topology, attack, routing, config, seed=seed)
+    return benign_oracle_plan(
+        topology,
+        benign,
+        attack,
+        routing,
+        damage,
+        topology_id=compute_topology_id(topology),
+    )
 
 
 def fresh_plan_like(
@@ -224,32 +217,21 @@ def fresh_plan_like(
     topology: nx.Graph,
     attack: AttackConfig,
     routing: RoutingConfig,
-    config: SecurityConfig,
     *,
-    seed: int,
-    benign: Mapping[Pair, float] | None = None,
-    damage: DamageConfig | None = None,
+    benign: Mapping[Pair, float],
+    damage: DamageConfig,
 ) -> AttackPlan:
-    """A*: the stale plan's mechanism, run again on fresh knowledge of ``topology``.
+    """A*: the oracle's plan on ``topology``, the reference of τ (Eq. 1, D35).
 
-    Traceroute re-measures with ``seed``; the benign-aware oracle (the
-    ``oracle_history`` variant) is rebuilt from the true topology and needs
-    ``benign`` and ``damage``. Other mechanisms are refused until added.
+    Only oracle plans are compared: τ between traceroute plans is no longer
+    used (D35), so a plan of any other mechanism is refused.
     """
-    if stale.mechanism == traceroute.MECHANISM:
-        return history_plan(topology, attack, routing, config, seed=seed)
-    if stale.mechanism == BENIGN_MECHANISM and benign is not None and damage:
-        return benign_oracle_plan(
-            topology,
-            benign,
-            attack,
-            routing,
-            damage,
-            topology_id=compute_topology_id(topology),
+    if stale.mechanism != HISTORY_MECHANISM:
+        raise ValueError(
+            f"τ compares {HISTORY_MECHANISM} plans only (D35); got a "
+            f"{stale.mechanism!r} plan"
         )
-    raise NotImplementedError(
-        f"No fresh-reconnaissance rule for mechanism {stale.mechanism!r} yet"
-    )
+    return defender_history_plan(topology, benign, attack, routing, damage)
 
 
 @dataclass(frozen=True)
@@ -273,21 +255,12 @@ def fresh_plans(
     routing: RoutingConfig,
     damage: DamageConfig,
     config: SecurityConfig,
-    *,
-    seed: int,
 ) -> FreshPlans:
     by_mechanism: dict[str, AttackPlan] = {}
     for stale in stale_plans:
         if stale.mechanism not in by_mechanism:
             by_mechanism[stale.mechanism] = fresh_plan_like(
-                stale,
-                topology,
-                attack,
-                routing,
-                config,
-                seed=seed,
-                benign=benign,
-                damage=damage,
+                stale, topology, attack, routing, benign=benign, damage=damage
             )
     oracles: tuple[AttackPlan, ...] = ()
     if config.oracle_comparisons:
@@ -343,13 +316,11 @@ def security_check(
     damage: DamageConfig,
     config: SecurityConfig,
     *,
-    seed: int,
     vulnerability_reference: float | None = None,
 ) -> SecurityResult:
     """T(G') over the last h history entries, and whether G' passes (Eq. 21-22).
 
-    ``seed`` is the measurement seed of the fresh reconnaissance of G'. Besides
-    T(G') <= τ_max, a candidate must meet the stale-damage limit and, when
+    τ's fresh plan is the oracle's on G' (D35). Besides T(G') <= τ_max, a candidate must meet the stale-damage limit and, when
     set, the vulnerability limit against ``vulnerability_reference``.
     """
     recent = list(history)[-config.history_length :]
@@ -363,7 +334,6 @@ def security_check(
         routing,
         damage,
         config,
-        seed=seed,
     )
     comparisons = tuple(
         _compare(entry.plan, candidate, benign, attack, routing, damage, fresh)
@@ -423,17 +393,15 @@ def pairwise_transferability(
     routing: RoutingConfig,
     damage: DamageConfig,
     config: SecurityConfig,
-    *,
-    seed: int,
 ) -> list[tuple[int, int, RelativeDamage]]:
     """τ(A_i, G_j) for every ordered pair of pool members, i = j included (Eq. 24).
 
-    ``members`` are (G_i, A_i). A*_j is a fresh plan of A_i's mechanism on
-    G_j, measured with ``seed``. Returns (i, j, comparison) triples.
+    ``members`` are (G_i, A_i), A_i the oracle's plan on G_i
+    (``defender_history_plan``); A*_j is the oracle's plan on G_j. Returns (i, j, comparison) triples.
     """
     plans = [plan for _, plan in members]
     fresh = [
-        fresh_plans(g, plans, benign, attack, routing, damage, config, seed=seed)
+        fresh_plans(g, plans, benign, attack, routing, damage, config)
         for g, _ in members
     ]
     return [

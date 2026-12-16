@@ -16,6 +16,7 @@ from doppler2026.recon.oracle import oracle_plan
 from doppler2026.security import (
     HistoryEntry,
     SecurityConfig,
+    defender_history_plan,
     history_plan,
     pairwise_transferability,
     security_check,
@@ -273,15 +274,21 @@ def test_operational_filter_reasons():
 SECURITY = SecurityConfig(max_stale_damage_ratio=None, max_vulnerability_ratio=None)
 
 
+def defender_plan(graph, attack):
+    """The plan the defender assumes: the benign-aware oracle's (D35)."""
+    return defender_history_plan(graph, uniform(graph, 5.0), attack, ROUTING, DAMAGE)
+
+
 def traceroute_plan(graph, attack, seed=0):
+    """The attacker's own plan (the attack that runs), refused by τ (D35)."""
     return history_plan(graph, attack, ROUTING, SECURITY, seed=seed)
 
 
 def test_plan_on_its_unchanged_topology_has_tau_one():
-    """O3 option e: A* is the same attacker re-measuring, so tau(A, G) = 1."""
+    """O3 option e: A* is the same oracle on G, so tau(A, G) = 1 (D35)."""
     graph = dumbbell()
     attack = AttackConfig(budget=200.0, n_pairs=5)
-    plan = traceroute_plan(graph, attack)
+    plan = defender_plan(graph, attack)
     assert plan.target in (("a1", "b1"), ("b1", "a1"))  # the bridge
     result = security_check(
         graph,
@@ -295,10 +302,9 @@ def test_plan_on_its_unchanged_topology_has_tau_one():
             max_stale_damage_ratio=None,
             max_vulnerability_ratio=None,
         ),
-        seed=1,
     )
     (comparison,) = result.comparisons
-    assert comparison.reference == "traceroute"
+    assert comparison.reference == "oracle_benign"
     assert result.transferability == pytest.approx(1.0) and not result.passed
     # Both oracles are saved alongside as extra columns.
     row = comparison.as_row()
@@ -317,21 +323,19 @@ def test_security_check_takes_the_worst_history_plan():
     weak = make_plan(
         [("a2", "a3"), ("a3", "a2")],
         attack.budget,
-        mechanism="traceroute",
+        mechanism="oracle_benign",
         topology_id="elsewhere",
         target=("a2", "a3"),
     )
     history = [
         HistoryEntry("elsewhere", weak),
-        HistoryEntry("here", traceroute_plan(graph, attack)),
+        HistoryEntry("here", defender_plan(graph, attack)),
     ]
     benign = uniform(graph, 5.0)
     config = SecurityConfig(
         history_length=2, max_stale_damage_ratio=None, max_vulnerability_ratio=None
     )
-    result = security_check(
-        graph, history, benign, attack, ROUTING, DAMAGE, config, seed=1
-    )
+    result = security_check(graph, history, benign, attack, ROUTING, DAMAGE, config)
     stale, current = (c.ratio for c in result.comparisons)
     assert stale < current == pytest.approx(1.0)
     assert result.transferability == current
@@ -345,7 +349,6 @@ def test_security_check_takes_the_worst_history_plan():
         SecurityConfig(
             history_length=1, max_stale_damage_ratio=None, max_vulnerability_ratio=None
         ),
-        seed=1,
     )
     assert len(only_last.comparisons) == 1
 
@@ -356,13 +359,12 @@ def test_security_check_flags_attack_immune_candidates():
     attack = AttackConfig(budget=200.0, n_pairs=5)
     result = security_check(
         graph,
-        [HistoryEntry("g0", traceroute_plan(graph, attack))],
+        [HistoryEntry("g0", defender_plan(graph, attack))],
         uniform(graph, 5.0),
         attack,
         ROUTING,
         DAMAGE,
         SECURITY,
-        seed=1,
     )
     assert result.attack_immune and result.transferability == 0.0 and result.passed
 
@@ -372,31 +374,31 @@ def test_oracle_comparisons_are_off_by_default():
     attack = AttackConfig(budget=200.0, n_pairs=5)
     result = security_check(
         graph,
-        [HistoryEntry("g0", traceroute_plan(graph, attack))],
+        [HistoryEntry("g0", defender_plan(graph, attack))],
         uniform(graph, 5.0),
         attack,
         ROUTING,
         DAMAGE,
         SECURITY,
-        seed=1,
     )
     assert "oracle_ratio" not in result.comparisons[0].as_row()
 
 
-def test_history_of_unknown_mechanism_is_refused():
+def test_tau_refuses_plans_other_than_the_benign_oracle():
+    """D35: τ is oracle against oracle; traceroute τ is no longer computed."""
     graph = dumbbell()
     attack = AttackConfig(budget=200.0, n_pairs=5)
-    with pytest.raises(NotImplementedError):
-        security_check(
-            graph,
-            [HistoryEntry("g0", oracle_plan(graph, attack, ROUTING))],
-            uniform(graph, 5.0),
-            attack,
-            ROUTING,
-            DAMAGE,
-            SECURITY,
-            seed=1,
-        )
+    for plan in (oracle_plan(graph, attack, ROUTING), traceroute_plan(graph, attack)):
+        with pytest.raises(ValueError, match="D35"):
+            security_check(
+                graph,
+                [HistoryEntry("g0", plan)],
+                uniform(graph, 5.0),
+                attack,
+                ROUTING,
+                DAMAGE,
+                SECURITY,
+            )
 
 
 def test_stale_damage_limit_rejects_a_plan_that_got_stronger():
@@ -413,7 +415,7 @@ def test_stale_damage_limit_rejects_a_plan_that_got_stronger():
     attack = AttackConfig(budget=200.0, n_pairs=5)
     benign = uniform(candidate, 5.0)
     entry = history_entry(
-        learned_on, traceroute_plan(learned_on, attack), benign, ROUTING, DAMAGE
+        learned_on, defender_plan(learned_on, attack), benign, ROUTING, DAMAGE
     )
     result = security_check(
         candidate,
@@ -423,7 +425,6 @@ def test_stale_damage_limit_rejects_a_plan_that_got_stronger():
         ROUTING,
         DAMAGE,
         SecurityConfig(tau_max=10.0, max_stale_damage_ratio=1.0),
-        seed=1,
     )
     assert result.damage_ratio > 1.0
     assert result.reasons == ("stale_damage",) and not result.passed
@@ -437,7 +438,6 @@ def test_stale_damage_limit_rejects_a_plan_that_got_stronger():
         SecurityConfig(
             tau_max=10.0, max_stale_damage_ratio=None, max_vulnerability_ratio=None
         ),
-        seed=1,
     )
     assert looser.passed
 
@@ -448,9 +448,7 @@ def test_vulnerability_limit_compares_fresh_damage_with_a_reference():
     graph = dumbbell()
     attack = AttackConfig(budget=200.0, n_pairs=5)
     benign = uniform(graph, 5.0)
-    entry = history_entry(
-        graph, traceroute_plan(graph, attack), benign, ROUTING, DAMAGE
-    )
+    entry = history_entry(graph, defender_plan(graph, attack), benign, ROUTING, DAMAGE)
     config = SecurityConfig(tau_max=10.0, max_vulnerability_ratio=1.0)
     same = security_check(
         graph,
@@ -460,7 +458,6 @@ def test_vulnerability_limit_compares_fresh_damage_with_a_reference():
         ROUTING,
         DAMAGE,
         config,
-        seed=1,
         vulnerability_reference=entry.own_damage,
     )
     assert same.passed  # as vulnerable as the reference, not more
@@ -472,12 +469,11 @@ def test_vulnerability_limit_compares_fresh_damage_with_a_reference():
         ROUTING,
         DAMAGE,
         config,
-        seed=1,
         vulnerability_reference=entry.own_damage / 2,
     )
     assert stricter.reasons == ("vulnerability",)
     with pytest.raises(ValueError, match="reference"):
-        security_check(graph, [entry], benign, attack, ROUTING, DAMAGE, config, seed=1)
+        security_check(graph, [entry], benign, attack, ROUTING, DAMAGE, config)
 
 
 def test_pool_keeps_the_link_count():
@@ -514,9 +510,9 @@ def test_pairwise_matrix_covers_every_ordered_pair():
     other = graph.copy()
     other.add_edge("a2", "b2", capacity=100.0)
     attack = AttackConfig(budget=200.0, n_pairs=5)
-    members = [(g, traceroute_plan(g, attack)) for g in (graph, other)]
+    members = [(g, defender_plan(g, attack)) for g in (graph, other)]
     rows = pairwise_transferability(
-        members, uniform(graph, 5.0), attack, ROUTING, DAMAGE, SECURITY, seed=1
+        members, uniform(graph, 5.0), attack, ROUTING, DAMAGE, SECURITY
     )
     assert [(i, j) for i, j, _ in rows] == [(0, 0), (0, 1), (1, 0), (1, 1)]
     for i, j, comparison in rows:

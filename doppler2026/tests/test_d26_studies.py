@@ -288,30 +288,17 @@ def test_stretch_slack_admits_short_detours_only():
     assert replace(variant.operational, s_slack=0.0) == DefenderConfig().operational
 
 
-def test_oracle_history_fills_the_history_with_oracle_plans(tmp_path):
-    from doppler2026.variants import oracle_history
-
+def test_history_holds_oracle_plans_while_traceroute_attacks(tmp_path):
+    """D35: the defender's history and τ use the benign-aware oracle; the attack
+    that runs each epoch is still the traceroute attacker's."""
     write(generate(SyntheticConfig(name="six", nodes=6, mean_degree=3.0)), tmp_path)
-    defender = oracle_history.defender_config()
-    assert defender.security.history_mechanism == "oracle_benign"
-    result = run(
-        ControllerConfig(
-            network="six", topology_dir=str(tmp_path), epochs=3, defender=defender
-        )
-    )
+    result = run(ControllerConfig(network="six", topology_dir=str(tmp_path), epochs=3))
     security = [t for t in result.transferability if t["role"] == "security"]
     assert security
     assert {t["plan_mechanism"] for t in security} == {"oracle_benign"}
     assert {t["reference"] for t in security} == {"oracle_benign"}
     stale = [t for t in result.transferability if t["role"] == "stale_attack"]
     assert {t["plan_mechanism"] for t in stale} == {"traceroute"}
-
-
-def test_history_mechanism_is_validated():
-    from doppler2026.security import SecurityConfig
-
-    with pytest.raises(ValueError, match="history_mechanism"):
-        SecurityConfig(history_mechanism="random")
 
 
 def test_layout_study_writes_each_run_as_it_finishes(tmp_path, monkeypatch):
@@ -424,3 +411,72 @@ def test_exhaustive_link_sets_match_brute_force():
         found = [frozenset(s) for s in link_sets(state, max_changes)]
         assert len(found) == len(set(found))  # no set listed twice
         assert set(found) == expected
+
+
+def test_benign_disruption_measures_extra_distance_and_loss():
+    from doppler2026.controller import DefenderConfig
+    from doppler2026.routing import directed, route
+    from doppler2026.studies.candidate_methods import benign_disruption, mean_lengths
+    from doppler2026.topology import great_circle_km
+
+    # a and c on the equator, about 222 km apart; b one degree north of the
+    # midpoint, so a-b-c is longer than a-c.
+    original = nx.Graph()
+    for node, lat, lon in (("a", 0.0, 0.0), ("b", 1.0, 1.0), ("c", 0.0, 2.0)):
+        original.add_node(node, Latitude=lat, Longitude=lon)
+    original.add_edge("a", "b", capacity=10.0)
+    original.add_edge("b", "c", capacity=10.0)
+    original.add_edge("a", "c", capacity=10.0)
+    detour = original.copy()
+    detour.remove_edge("a", "c")
+    detour.edges["a", "b"]["capacity"] = 1.0
+    benign = {("a", "c"): 2.0, ("a", "b"): 2.0}
+    defender = DefenderConfig()
+    routing, damage = defender.routing, defender.damage
+    base_routes = route(directed(original), benign, routing)
+    reference = mean_lengths(original, base_routes)
+
+    same = benign_disruption(
+        original, base_routes, benign, reference, 0.8, routing, damage
+    )
+    assert same["extra_km"] == pytest.approx(0.0)
+    assert same["longer_share"] == 0.0
+    assert same["benign_loss"] == pytest.approx(0.0)
+
+    routes = route(directed(detour), benign, routing)
+    worse = benign_disruption(detour, routes, benign, reference, 0.8, routing, damage)
+    # a-c (half the traffic) now goes the longer way a-b-c; a-b is unchanged.
+    # Link a-b (capacity 1) carries 4: 3 of 4 units are dropped, and all
+    # traffic crosses it.
+    detour_km = (
+        great_circle_km(original, "a", "b") + great_circle_km(original, "b", "c")
+    ) - great_circle_km(original, "a", "c")
+    assert worse["extra_km"] == pytest.approx(detour_km / 2)
+    assert worse["longer_share"] == pytest.approx(0.5)
+    assert worse["benign_loss"] == pytest.approx(0.75)
+    assert worse["congested_share"] == pytest.approx(1.0)
+
+
+def test_random_sign_pool_is_distinct_within_transponders():
+    from doppler2026.recon.inferred import edge_key
+    from doppler2026.studies.candidate_methods import (
+        _pool_config,
+        build_state,
+        random_sign_pool,
+    )
+
+    state = build_state()  # synthetic10
+    config = replace(_pool_config("oracle", 0), pool_size=5, time_limit=30.0)
+    pool = random_sign_pool(state, state.local_links["oracle"], config)
+    current = frozenset(edge_key(u, v) for u, v in state.original.edges)
+    sets = [c.links for c in pool.candidates]
+    assert len(sets) == 5 and len(set(sets)) == 5
+    assert current not in sets
+    for links in sets:
+        assert len(links) >= state.min_links
+        for v, cap in state.txp.items():
+            assert sum(v in e for e in links) <= cap
+    # A bucket: exactly k links changed.
+    bucket = random_sign_pool(state, state.local_links["oracle"], config, changes=3)
+    assert bucket.candidates
+    assert {len(c.links ^ current) for c in bucket.candidates} == {3}

@@ -45,6 +45,24 @@ once the combined files are written)):
   `near_target`; and `<τ>_milp_sampled` (in the real MILP pool of that
   epoch). `reference.json` holds each history plan's target and damage on
   G_0.
+- The candidate-methods study (`studies/candidate_methods.py`, into
+  `studies/candidate_methods_<network>/`) writes `pools.csv`, one row per
+  generated pool (`method`, `space`: the link space of the random methods,
+  `local` or `expanded`, and `local` for Doppler's MILP; `bucket`: the exact
+  number of links changed, for `bucketed` pools; `tau`: the defender whose link
+  set it used, or `both`, `repeat`, `status`, `solves`, `wall_time`, `variable_links`,
+  `candidates`), and `candidates.csv`, one row per candidate per pool and τ:
+  `method`, `space`, `bucket`, `tau`, `repeat`, `solve_index`, `proven_optimal`,
+  `milp_objective`, `milp_mlu`, `topology_id`, `links`, `added`, `dropped`,
+  `changes`, `added_links`, `dropped_links`; the operational filter's
+  `operational_passed`, `operational_reasons`, `mlu`, `max_stretch`,
+  `mean_stretch`, `two_edge_connected`; benign disruption with no attack
+  against G_0 (`mean_km`, `extra_km`, `extra_km_ratio`, `longer_share`,
+  `benign_loss`, `congested_share`); and under that τ `T`,
+  `security_passed`, `safe` (both filters), `old_damage`, `fresh_damage`,
+  `target_changed`, `near_target`. `reference.json` holds each history
+  plan's target and damage on G_0, G_0's own benign values, τ_max and S_max.
+  Runs before `local-2026-12-16` have no `space` or `bucket` columns.
 - `transitions.jsonl`: the ordered action list per transition (the testbed
   hand-off from §9).
 

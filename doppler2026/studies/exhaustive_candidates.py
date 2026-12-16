@@ -16,12 +16,9 @@ bellCanada and CRL with at most 2 changes):
   t + 1, I21).
 - Candidate space of the ``one_spare`` + ``no_link_loss`` variants with the
   local link set (D23), one spare transponder at every PoP, at least 20
-  active links. The local set is built around each defender's own history
-  targets, as the controller does, so it differs by τ (on synthetic10: with
-  traceroute τ, target 1-5, the MILP's link variables L are the 20 current
-  links and 10 that may be added; with oracle τ, target 2-9, three more: 0-2,
-  1-2, 2-4).
-  The union of the two (the oracle's L, which contains the traceroute's) is
+  active links. The local set is built around the defender's history
+  target, as the controller does (on synthetic10, oracle target 2-9: the 20
+  current links and 13 that may be added). Its L is
   listed: every subset within the transponder limits (Eq. 11) and the link
   count, the current topology excluded, and with ``--max-changes`` at most
   that many links changed. Each row records which τ's L it lies in
@@ -29,21 +26,18 @@ bellCanada and CRL with at most 2 changes):
   with those links fixed: benign flow routed at utilization <= U_max (Eq.
   12-16). These are exactly the topologies the MILP could return.
 - Every candidate goes through the operational filter (§4.11), and every
-  candidate, whether it passes or not, gets T(G') for each τ whose L it lies
-  in: the traceroute attacker's τ (the current default, O3 option e) and the
-  benign-aware oracle's τ (the ``oracle_history`` variant: old and fresh plan
-  both the oracle's). (Run ``by-tau-L-2026-12-09`` computed both τ for every
-  set.) T of a candidate the operational filter rejects answers whether
+  candidate, whether it passes or not, gets T(G'): oracle against oracle
+  (D35; old and fresh plan both the benign-aware oracle's). Runs before
+  2026-12-16 also computed τ between traceroute plans (columns
+  ``traceroute_*``), which the user has retired; the figures no longer show
+  them. T of a candidate the operational filter rejects answers whether
   a looser limit (stretch) would have let it through as safe; Doppler itself
   never computes it.
-- Per candidate, besides T: the old and fresh plans' damage under both
-  attackers (absolute damage), the real attacker's damage (the traceroute
-  attack that runs on the candidate at epoch 2 is the plan learned at epoch 0,
-  so it equals the traceroute old plan; after re-measuring it is the
-  traceroute fresh plan), the size of the change, and whether it touches each
-  history plan's target link.
+- Per candidate, besides T: the old and fresh oracle plans' damage (absolute
+  damage), the size of the change, and whether it touches the history plan's
+  target link.
 - The real MILP pool of that epoch (50 candidates, ``controller.run`` for two
-  epochs, once per τ) is run too, and the candidates it sampled are marked.
+  epochs) is run too, and the candidates it sampled are marked.
 
 The listing replaces the MILP's sampling for this study only; Doppler itself is
 unchanged.
@@ -77,7 +71,6 @@ import numpy as np
 
 from .. import candidates as cand
 from ..controller import ControllerConfig, DefenderConfig, run
-from ..damage import evaluate_damage
 from ..feasibility import feasible_links
 from ..filters import operational_check, reference_lengths
 from ..recon.inferred import edge_key
@@ -87,14 +80,13 @@ from ..security import (
     defender_history_plan,
     fresh_plans,
     history_entry,
-    history_plan,
     security_check,
 )
 from ..synthetic import TOPOLOGY_DIR, SyntheticConfig, ensure
 from ..topology import REPO_ROOT, load_topology
 from ..topology import topology_id as compute_topology_id
 from ..traffic import benign_demand
-from ..variants import no_link_loss, one_spare, oracle_history
+from ..variants import no_link_loss, one_spare
 
 STUDY = "exhaustive_candidates"
 """Results go to ``studies/exhaustive_candidates_<network>/``."""
@@ -105,9 +97,12 @@ EPOCH = 1
 
 
 def defenders() -> dict[str, DefenderConfig]:
-    """The two defenders compared: traceroute τ and oracle-against-oracle τ."""
-    base = no_link_loss.defender_config(one_spare.defender_config())
-    return {"traceroute": base, "oracle": oracle_history.defender_config(base)}
+    """The defender studied, by τ name: oracle-against-oracle τ (D35).
+
+    Until 2026-12-16 also ``"traceroute"`` (τ between traceroute plans), which
+    the user retired; earlier runs have its columns.
+    """
+    return {"oracle": no_link_loss.defender_config(one_spare.defender_config())}
 
 
 def controller_config(
@@ -141,7 +136,7 @@ class State:
 
 
 def build_state(network: str = SYNTHETIC.name) -> State:
-    base = defenders()["traceroute"]
+    base = defenders()["oracle"]
     config = controller_config(base, EPOCH + 1, network)
     if network == SYNTHETIC.name:
         ensure(SYNTHETIC)
@@ -157,12 +152,9 @@ def build_state(network: str = SYNTHETIC.name) -> State:
     )
     attack = attack_config(original, base.security)
     history = {}
-    for name, defender in defenders().items():
-        # Epoch 0's plan: the attacker's traceroute plan, or the oracle's in
-        # the oracle_history variant (controller.run, step 1).
-        plan = defender_history_plan(
-            original, benign, attack, routing, damage, defender.security, seed=0
-        )
+    for name in defenders():
+        # Epoch 0's plan as the defender assumes it: the oracle's (D35).
+        plan = defender_history_plan(original, benign, attack, routing, damage)
         history[name] = [history_entry(original, plan, benign, routing, damage)]
     pool = replace(base.candidates, seed=base.candidates.seed + EPOCH)
     feasible = feasible_links(original, base.feasibility)
@@ -237,7 +229,7 @@ _WORKER: dict = {}
 
 def _init(network: str) -> None:
     state = build_state(network)
-    base = defenders()["traceroute"]
+    base = defenders()["oracle"]
     model = cand._Model(
         frozenset(edge_key(u, v) for u, v in state.original.edges),
         state.links,
@@ -299,7 +291,7 @@ def _evaluate(batch: list[tuple]) -> list[dict]:
         row["milp_feasible"] = row["connected"] and _milp_feasible(selected)
         if not row["milp_feasible"]:
             continue
-        base = defenders()["traceroute"]
+        base = defenders()["oracle"]
         routing, damage = base.routing, base.damage
         operational = operational_check(
             graph, state.benign, state.reference, routing, base.operational
@@ -324,7 +316,6 @@ def _evaluate(batch: list[tuple]) -> list[dict]:
                 routing,
                 damage,
                 defender.security,
-                seed=EPOCH + 1,
             )
             comparison = security.comparisons[-1]
             fresh = fresh_plans(
@@ -335,7 +326,6 @@ def _evaluate(batch: list[tuple]) -> list[dict]:
                 routing,
                 damage,
                 defender.security,
-                seed=EPOCH + 1,
             ).by_mechanism[history[-1].plan.mechanism]
             changes = added | dropped
             target_changed, near_target = _touch(changes, history[-1].plan.target)
@@ -425,22 +415,12 @@ def main() -> None:
     write_csv(run_dir, "candidates.csv", [{c: r.get(c) for c in columns} for r in rows])
 
     # The topology in force, for reference: each history plan on G_0.
-    base = defenders()["traceroute"]
     reference = {
         name: {
             "target": "-".join(h[-1].plan.target or ()),
             "damage_on_original": h[-1].own_damage,
         }
         for name, h in state.history.items()
-    }
-    traceroute_now = history_plan(
-        state.original, state.attack, base.routing, base.security, seed=EPOCH + 1
-    )
-    reference["traceroute_fresh_on_original"] = {
-        "target": "-".join(traceroute_now.target or ()),
-        "damage": evaluate_damage(
-            state.original, state.benign, traceroute_now, base.routing, base.damage
-        ).benign_loss,
     }
     reference["milp_sampled"] = {k: len(v) for k, v in sampled.items()}
     reference["seconds"] = round(time.perf_counter() - started)

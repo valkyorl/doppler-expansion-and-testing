@@ -7,8 +7,9 @@ its own candidate space: the link sets inside that defender's local link set
 (``in_<τ>_L``; the controller builds it around the defender's own history
 targets).
 
-- ``.png`` / ``.pdf``, two rows, one column per τ (traceroute τ, the current
-  default; oracle-against-oracle τ, the ``oracle_history`` variant):
+- ``.png`` / ``.pdf``, two rows, one column per τ in ``TAUS``: since
+  2026-12-16 oracle-against-oracle τ only (D35); the ``traceroute_*`` columns
+  of older runs are not drawn:
   1. T(G') against the fresh plan's damage on the candidate (what an attacker
      who re-measures gets), for candidates that passed the operational filter;
      τ_max drawn, and the same attacker's damage on G_0 (dotted); the
@@ -39,6 +40,7 @@ import json
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 
 from ..results import RESULTS_ROOT
@@ -56,10 +58,9 @@ STRETCH_CAP = 8.0
 """Right end of the stretch axis; larger values are drawn at it."""
 OVER = (3.5, 4.0, 5.0, 6.0)
 """Stretch levels for the table of τ-safe candidates the limit rejects."""
-TAUS = {
-    "traceroute": "Traceroute τ (current default)",
-    "oracle": "Oracle-against-oracle τ (oracle_history)",
-}
+TAUS = {"oracle": "Oracle-against-oracle τ (D35)"}
+"""The τ drawn. Runs before 2026-12-16 also hold ``traceroute_*`` columns (τ
+between traceroute plans), which the user retired; they are not drawn."""
 SAFE, UNSAFE = "#257de0", "#f47230"
 """Palette slots 1 and 2: safe (T <= τ_max) and failed τ."""
 SHOWN = 5
@@ -83,7 +84,8 @@ def space(frame: pd.DataFrame, tau: str) -> pd.DataFrame:
 
 def figure(frame: pd.DataFrame, reference: dict, title: str) -> plt.Figure:
     style()
-    fig, axes = plt.subplots(2, 2, figsize=(9, 6.8))
+    fig, axes = plt.subplots(2, len(TAUS), figsize=(4.6 * len(TAUS), 6.8))
+    axes = axes.reshape(2, -1)
     for col, (tau, label) in enumerate(TAUS.items()):
         pool = space(frame, tau)
         passed = pool[_is(pool.operational_passed)]
@@ -307,23 +309,17 @@ def tables(frame: pd.DataFrame, reference: dict, config: dict) -> list[str]:
             "",
             f"## Safe under {t} τ: the {SHOWN} with the lowest fresh damage",
             "",
-            "Old / fresh: this τ's history plan and fresh plan on the candidate. "
-            "Real attack: the traceroute plan that would run on the candidate "
-            "(learned at epoch 0), then after it re-measures. Oracle fresh: what "
-            "the benign-aware oracle gets on the candidate.",
+            "Old / fresh: the history plan and the fresh plan on the candidate.",
             "",
             "| # | Changes | T | Old / fresh damage | Fresh target "
-            "| Real attack, stale / re-measured | Oracle fresh | Largest stretch "
-            "| MILP sampled |",
-            "|---|---|---|---|---|---|---|---|---|",
+            "| Largest stretch | MILP sampled |",
+            "|---|---|---|---|---|---|---|",
         ]
         for i, (_, r) in enumerate(safe.head(SHOWN).iterrows(), 1):
             lines.append(
                 f"| {i} | {_changes(r)} | {r[f'{t}_T']:.2f} "
                 f"| {_pct(r[f'{t}_old_damage'])} / {_pct(r[f'{t}_fresh_damage'])} "
-                f"| {r[f'{t}_fresh_target']} "
-                f"| {_pct(r.traceroute_old_damage)} / {_pct(r.traceroute_fresh_damage)} "
-                f"| {_pct(r.oracle_fresh_damage)} | {r.max_stretch:.2f} "
+                f"| {r[f'{t}_fresh_target']} | {r.max_stretch:.2f} "
                 f"| {'yes' if str(r[f'{t}_milp_sampled']).lower() == 'true' else 'no'} |"
             )
     return lines
@@ -346,14 +342,14 @@ def maps(frame: pd.DataFrame, out: Path, network: str) -> None:
 
     out.mkdir(parents=True, exist_ok=True)
     state = study.build_state(network)
-    base = study.defenders()["traceroute"]
+    base = study.defenders()["oracle"]
     routing, damage = base.routing, base.damage
     positions = {
         v: (d["Longitude"], d["Latitude"]) for v, d in state.original.nodes(data=True)
     }
     style()
-    fig, axes = plt.subplots(1, 2, figsize=(9.5, 5.2))
-    for ax, tau in zip(axes, TAUS, strict=True):
+    fig, axes = plt.subplots(1, len(TAUS), figsize=(4.8 * len(TAUS), 5.2))
+    for ax, tau in zip(np.atleast_1d(axes), TAUS, strict=True):
         plan = state.history[tau][-1].plan
         _draw(
             ax,
@@ -397,7 +393,6 @@ def maps(frame: pd.DataFrame, out: Path, network: str) -> None:
                 routing,
                 damage,
                 defender.security,
-                seed=study.EPOCH + 1,
             ).by_mechanism[old.mechanism]
             util = _benign_util(graph, state.benign, routing)
             fig, axes = plt.subplots(1, 2, figsize=(9.5, 5.2))

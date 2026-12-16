@@ -123,8 +123,11 @@ pip install --no-deps GraphRicciCurvature==0.6.1
 
 - **Run time.** A Doppler epoch takes a few seconds on `synthetic10`,
   3-30 s on sprint and ANS, and 75-150 s on bellCanada and
-  surfNet, mostly in the security filter (a re-measured attacker plus damage
-  simulations per candidate).
+  surfNet, mostly in the security filter (a fresh attack plan plus damage
+  simulations per candidate). These times predate D35 (2026-12-16): τ's fresh
+  plan is now the benign-aware oracle, which simulates one attack per link
+  and is slower; about 1-2 s per candidate on surfNet with the faster loss
+  model.
 - **One seed.** Every run so far uses one seed: exactly reproducible, but
   with no measure of spread yet.
 - **Solver quirk.** HiGHS refuses to run when its thread count is set after

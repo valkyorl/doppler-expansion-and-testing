@@ -199,6 +199,39 @@ def save_table(frame: pd.DataFrame, name: str, caption: str) -> None:
     print(OUT_DIR / f"{name}.md")
 
 
+def save_table_pdf(frame: pd.DataFrame, name: str, caption: str) -> None:
+    """Also write a table as a one-page PDF (``out/<name>.pdf``), for reading and sharing.
+
+    Draws the cells with matplotlib, header in bold, the caption above.
+    """
+    style()
+    cells = frame.astype(str)
+    width = max(4.0, 0.95 * len(cells.columns) + 0.6)
+    height = 0.9 + 0.24 * (len(cells) + 1)
+    fig, ax = plt.subplots(figsize=(width, height))
+    ax.axis("off")
+    table = ax.table(
+        cellText=cells.values,
+        colLabels=list(cells.columns),
+        loc="upper center",
+        cellLoc="center",
+    )
+    table.auto_set_font_size(False)
+    table.set_fontsize(7)
+    table.auto_set_column_width(list(range(len(cells.columns))))
+    for (row, _), cell in table.get_celld().items():
+        cell.set_edgecolor(GRID)
+        cell.set_linewidth(0.5)
+        if row == 0:
+            cell.set_text_props(weight="bold", color=INK)
+            cell.set_height(cell.get_height() * 1.8)
+    ax.set_title(caption, loc="left", fontsize=8, color=INK, wrap=True)
+    OUT_DIR.mkdir(exist_ok=True)
+    fig.savefig(OUT_DIR / f"{name}.pdf", bbox_inches="tight")
+    plt.close(fig)
+    print(OUT_DIR / f"{name}.pdf")
+
+
 def legend_above(fig: plt.Figure, ax: plt.Axes, title: str | None = None) -> None:
     """Lay out the panels, then put one legend in a band above them.
 
