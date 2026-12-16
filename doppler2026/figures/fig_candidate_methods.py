@@ -65,7 +65,8 @@ TAUS = {"oracle": "Oracle-against-oracle τ (D35)"}
 SPACE_LABELS = {"local": "local L", "expanded": "all of E*"}
 METHOD_LABELS = {
     "doppler": "Doppler MILP\n(fewest changes, local L)",
-    "random_sign": "Random-sign MILP\n({space})",
+    "random_draw": "Random draw\n({space}{limit})",
+    "random_sign": "Random-sign MILP\n({space}{limit})",
     "bucketed": "Bucketed random-sign\n({space})",
     "random_local": "Random-sign MILP\n(local L)",
     "random_expanded": "Random-sign MILP\n(all of E*)",
@@ -74,8 +75,16 @@ METHOD_LABELS = {
 are the methods of run ``first-2026-12-16``, from before ``--space``."""
 
 
+RANDOM_LIMIT: int | None = None
+"""The run's ``random_max_changes`` (set by ``main``), shown in titles of the
+random methods."""
+
+
 def method_label(method: str, space: str | None) -> str:
-    return METHOD_LABELS[method].format(space=SPACE_LABELS.get(space, space))
+    limit = f", 1-{RANDOM_LIMIT} changes" if RANDOM_LIMIT else ""
+    return METHOD_LABELS[method].format(
+        space=SPACE_LABELS.get(space, space), limit=limit
+    )
 
 
 FATES = ("safe", "failed τ", "stretch", "other operational")
@@ -311,6 +320,8 @@ def main() -> None:
     frame = load(run_dir)
     pools = pd.read_csv(run_dir / "pools.csv")
     space = config.get("space")
+    global RANDOM_LIMIT
+    RANDOM_LIMIT = config.get("random_max_changes")
     name = f"methods_{network}_{space + '_' if space else ''}{run_dir.name}"
     scope = f"random methods on {SPACE_LABELS[space]}; " if space else ""
     for tau, label in TAUS.items():

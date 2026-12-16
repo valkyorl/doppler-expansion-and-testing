@@ -5,6 +5,135 @@ outside this folder, gets an entry here: what changed, why, and which issue it
 addresses. Newest entries first. Changes up to version zero (2026-11-04) are
 in the v0 change log, `doppler2026/archive/v0/CHANGES.md` in the git tag `v0`.
 
+## 2026-12-16: Figure: T against links changed, all methods on one plot
+
+Requested by the user: compare T(G') against the number of changes across
+methods, with stretch excluded, ignored, and relaxed to 6.
+
+- New `figures/fig_methods_tau.py`. One figure per run (link space) with
+  three panels: S_max = 3 as Doppler runs, S_max = 6 (the user's choice), and
+  stretch not considered. The filter is applied afterwards to the stored
+  `max_stretch`, which is exact because the runs use no slack, and Doppler is
+  unchanged.
+  - Per method: candidates as faint points, plus the median T and the 25th
+    to 75th percentile band at each size with at least 3 candidates. The
+    median was my choice, since T is skewed.
+  - Writes `out/methods_tau_<network>_<space>_<run_id>.{pdf,png,md}`. The
+    `.md` lists candidates kept and safe per panel and method.
+- Drawn from `draw-local-2026-12-16` and `draw-expanded-2026-12-16`. Safe
+  counts (Doppler / random draw / bucketed):
+
+  | Panel | Local L | E* |
+  |---|---|---|
+  | S_max = 3 | 3 / 5 / 10 | 3 / 1 / 20 |
+  | S_max = 6 | 3 / 9 / 36 | 3 / 4 / 31 |
+  | No stretch limit | 3 / 72 / 202 | 3 / 15 / 111 |
+
+## 2026-12-16: Candidate methods: random draw, back to 4 repeats
+
+Requested by the user: 4 repeats again (200 candidates per bucket), and a
+random method with more real randomness than the random-sign MILP.
+
+- `studies/candidate_methods.py`:
+  - `REPEATS` 1 -> 4.
+  - New `random_draw_pool` and method `random_draw`, replacing `random_sign`
+    in the comparison. Per candidate it draws a size k uniformly from 1 to
+    `--random-max-changes` (16), then k distinct changes uniformly from the
+    space, and keeps the set only if it is new, connected, within the
+    transponders and the link count, and flow-feasible (the MILP's LP with
+    the links fixed). Otherwise it redraws at the same k, so sizes keep equal
+    weight. K = 50 per pool, T_opt = 60 s; 200 in all over 4 repeats.
+  - The user chose the draw rule, 200 in total, and to replace random-sign.
+    The redraw at the same k and `DRAW_ATTEMPTS` are my implementation
+    choices.
+  - `random_sign_pool` stays: the bucketed method uses it.
+- `figures/fig_candidate_methods.py`: random-draw column label. New test
+  `test_random_draw_pool_is_distinct_feasible_and_bounded` (162 pass).
+  `docs/results_schema.md`, `studies/README.md` updated.
+- Runs `draw-local-2026-12-16` (12 min) and `draw-expanded-2026-12-16`
+  (13 min). The bucketed pools are identical to `local-`/`expanded-2026-12-16`
+  (same seeds).
+  - Random draw, local L: 199 candidates; between 3,400 and 7,100 draws per
+    pool of 50.
+    - Within the stretch limit: 79% at 1-2 changes, 23% at 3-4, none above 4.
+      Median T: 0.98, 0.87, 0.69, 0.50 over the sizes 1-2, 3-4, 5-8, 9-16.
+    - 5 safe, all adding a link at PoP 19; the lowest fresh oracle damage is
+      9.7%.
+  - Random draw, E*: 125 candidates. Every pool stopped at the 60 s limit,
+    because the LP on 222 links is slow under parallel load.
+    - Within the stretch limit: 75%, 50%, 8%, 4% over the same sizes. Median
+      T: 1.00, 0.98, 0.91, 0.78.
+    - 1 safe candidate.
+  - Only the bucketed E* candidates +37-8 -19-30 (8.2%) and the 8-addition
+    candidate (8.9%) lower the fresh oracle damage clearly below G_0's 10.1%.
+
+## 2026-12-16: Candidate methods: 50 per bucket, random-sign capped at 16
+
+Requested by the user: 50 candidates per bucket, and the random-sign method
+limited to the largest bucket size.
+
+- `studies/candidate_methods.py`:
+  - `REPEATS` 4 -> 1. Every method and bucket is one pool of K = 50 (distinct
+    through its no-good cuts), and Doppler's pool is exactly its epoch-1
+    pool. This is my reading of "50 per bucket"; four pools of about 13 was
+    the alternative.
+  - `random_sign_pool` takes `max_changes`. `random_sign` changes at most
+    `--random-max-changes` links (default: the largest bucket, 16). New
+    `max_changes` column in `pools.csv`.
+- `figures/fig_candidate_methods.py`: the random-sign title shows the cap.
+  Test extended (cap). `docs/results_schema.md`, `studies/README.md` updated.
+- Runs `limited-local-2026-12-16` (200 s) and `limited-expanded-2026-12-16`
+  (250 s) on surfNet:
+  - Capped random-sign puts all 50 candidates at exactly 16 changes, so it is
+    now another sample of bucket 16. Its median T is 0.37 on the local L and
+    0.73 on E*, and none passes the stretch limit.
+  - Safe: local L 3 (Doppler) and 6 (bucketed); E* 3 and 6.
+  - Only one safe candidate lowers the fresh oracle damage below G_0's
+    10.1%: +37-8 -19-30 on E* (8.2%, T 0.48). The local L's best is 9.7%.
+  - The E* 1-change and 4-change buckets stopped at the 60 s limit with 28 and
+    44 candidates.
+
+## 2026-12-16: Candidate methods: bucketed method and link-space option
+
+Requested by the user: a method that generates candidates in buckets of a
+fixed number of changes, and separate comparisons for the local L and all of E*.
+
+- `studies/candidate_methods.py`:
+  - `random_sign_pool` takes `changes`, a constraint that exactly k links
+    change.
+  - New method `bucketed`: one random-sign pool per k in `BUCKETS` (1, 2, 4,
+    8, 16; `--buckets`), each with K = 50 and T_opt = 60 s and seed
+    `repeat seed + k`. The user chose these settings, the random-sign MILP with
+    a fixed count, and exactly k (not a range).
+  - `--space local|expanded` selects the link space of `random_sign` (renamed
+    from `random_local` / `random_expanded`) and of `bucketed`. Doppler's MILP
+    is unchanged on its local L in both, as the reference.
+  - New `space` and `bucket` columns in `candidates.csv` and `pools.csv`.
+- `figures/fig_candidate_methods.py`: column titles name the space, output
+  names include it (`methods_<network>_<space>_<run_id>`), table rows per
+  bucket, and a median fresh-damage column. Older runs still render.
+- Test: `test_random_sign_pool_is_distinct_within_transponders` also checks a
+  bucket with exactly 3 changes. 161 pass. `docs/results_schema.md` and
+  `studies/README.md` updated.
+- Runs on surfNet, epoch 1, oracle τ (G_0 fresh damage 10.1%):
+  - `local-2026-12-16` (13 min):
+    - The 1-change bucket ends with 48 candidates, so Doppler's pool is
+      essentially the whole 1-change space of L.
+    - Share of candidates within the stretch limit: 90% at k = 1, 36% at 2,
+      6% at 4, 0 at 8 and 16. Median T: 0.98, 0.95, 0.85, 0.73, 0.51.
+    - Safe: 3, 4, 3, 0, 0. Almost all add a link at PoP 19, and none has a
+      fresh oracle damage below G_0's.
+  - `expanded-2026-12-16`:
+    - Share within the stretch limit: 96%, 57%, 39%, 6%, 1%. Safe: 3, 7, 8,
+      2, 0 (20 in all; Doppler 3).
+    - Two safe candidates lower the fresh oracle damage below G_0:
+      +37-8 -19-30 (it removes the history target; T 0.48, 8.2%, 4.8 km
+      shorter on average) and an 8-addition candidate (T 0.33, 8.9%).
+    - Some bucketed pools hit the time limit while six ran in parallel. Each
+      bucket has 81 to 200 distinct candidates over 4 pools.
+  - No candidate of any method lost benign traffic or loaded a link above
+    U_max.
+
 ## 2026-12-16: τ is oracle against oracle (D35); traceroute τ removed
 
 Decided by the user: Doppler's candidate decisions use τ between the

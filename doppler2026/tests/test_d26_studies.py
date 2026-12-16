@@ -480,3 +480,28 @@ def test_random_sign_pool_is_distinct_within_transponders():
     bucket = random_sign_pool(state, state.local_links["oracle"], config, changes=3)
     assert bucket.candidates
     assert {len(c.links ^ current) for c in bucket.candidates} == {3}
+    # The random-sign limit: at most k links changed.
+    capped = random_sign_pool(state, state.local_links["oracle"], config, max_changes=2)
+    assert capped.candidates
+    assert all(1 <= len(c.links ^ current) <= 2 for c in capped.candidates)
+
+
+def test_random_draw_pool_is_distinct_feasible_and_bounded():
+    from doppler2026.recon.inferred import edge_key
+    from doppler2026.studies.candidate_methods import (
+        _pool_config,
+        build_state,
+        random_draw_pool,
+    )
+
+    state = build_state()  # synthetic10
+    config = replace(_pool_config("oracle", 0), pool_size=8, time_limit=30.0)
+    pool = random_draw_pool(state, state.local_links["oracle"], config, 4)
+    current = frozenset(edge_key(u, v) for u, v in state.original.edges)
+    sets = [c.links for c in pool.candidates]
+    assert len(sets) == 8 and len(set(sets)) == 8 and current not in sets
+    for links in sets:
+        assert 1 <= len(links ^ current) <= 4
+        assert len(links) >= state.min_links
+        for v, cap in state.txp.items():
+            assert sum(v in e for e in links) <= cap

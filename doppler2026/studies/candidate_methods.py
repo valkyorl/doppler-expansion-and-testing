@@ -30,28 +30,36 @@ Setup (decided by the user, 2026-12-16):
     at epoch 1 (K = 50, T_opt = 60 s, local L). Repeat 0 uses the
     controller's seed, so it is the real epoch-1 pool (up to the wall-clock
     time limit).
-  - ``random_sign``: the same MILP and constraints over the chosen space,
-    with random-sign change weights: each link's change costs w_e ~ U(-1, 1)
-    drawn afresh per solve, and MLU is not in the objective (it stays
-    bounded by U_max). The MILP no longer prefers few changes: a negative
-    weight rewards changing that link. Not a uniform sample of the candidate
-    space: each solve returns an optimal vertex for a random direction, which
-    favours the largest changes the constraints allow (the user's choice,
-    expected to be noisy). K = 50, T_opt = 60 s.
-  - ``bucketed``: ``random_sign`` with one more constraint, exactly k links
-    changed (added plus removed), for each k in ``BUCKETS`` (``--buckets``;
+  - ``random_draw`` (since 2026-12-16; replaces ``random_sign`` in the
+    comparison, the user's choices): for each candidate, draw the number of
+    changes k uniformly from 1 to ``--random-max-changes`` (default: the
+    largest bucket, 16), then k distinct changes (removing a current link or
+    adding another link of the space) uniformly at random. A draw is kept only
+    if it is new in the pool and passes the MILP's constraints: transponders
+    (Eq. 11), no net link loss, connected, and benign flow routed at
+    utilization <= U_max (Eq. 12-16, the MILP's LP with the links fixed).
+    Otherwise another set of the same size k is drawn, so every size keeps
+    equal weight even where most draws fail. K = 50 per pool, T_opt = 60 s.
+    Within a size, every feasible change set is equally likely.
+  - ``bucketed``: a MILP over the chosen space with random-sign change weights
+    (each link's change costs w_e ~ U(-1, 1) per solve; MLU only as a
+    constraint) and exactly k links changed (added plus removed), for each k in ``BUCKETS`` (``--buckets``;
     default 1, 2, 4, 8, 16). Each bucket is its own pool with K = 50 and
     T_opt = 60 s (the user's choices, 2026-12-16), so a bucket may hold
     fewer than 50 if fewer exist or time runs out.
 
   Run ``first-2026-12-16`` predates ``--space``: its methods are ``doppler``,
-  ``random_local`` (``random_sign`` on the local L), and ``random_expanded``
-  (on E*).
+  ``random_local`` (the random-sign MILP on the local L, without the change
+  limit), and ``random_expanded`` (on E*). Runs ``local-``/``expanded-`` and
+  ``limited-*-2026-12-16`` have ``random_sign``, the random-sign MILP with no
+  limit and with at most 16 changes; it favoured the largest changes the
+  constraints allowed (under the limit, exactly 16).
 
   Every method keeps the MILP's constraints (transponders Eq. 11, benign flow
-  routed at utilization <= U_max Eq. 12-16, no net link loss) and its no-good
-  cuts (no candidate twice in a pool, never G_0 itself). Each method's
-  pool is drawn ``--repeats`` times (default 4) with seeds
+  routed at utilization <= U_max Eq. 12-16, no net link loss), never returns
+  G_0 itself, and returns no candidate twice in a pool. Each method's
+  pool is drawn ``--repeats`` times (default 4, so up to 200 candidates per
+  method and per bucket; 1 in the ``limited-*-2026-12-16`` runs) with seeds
   ``controller seed + 1000 x repeat`` (+ k for bucket k).
 - Every candidate, whatever the operational filter says, gets: the operational
   filter's results (§4.11; MLU, stretch, Eq. 16-17); T(G') with the old and
@@ -112,7 +120,12 @@ STUDY = "candidate_methods"
 """Results go to ``studies/candidate_methods_<network>/``."""
 NETWORK = "surfNet"
 REPEATS = 4
-"""Pools per method (and τ); repeat r uses seed controller seed + SEED_STRIDE x r."""
+"""Pools per method (and bucket); repeat r uses seed controller seed +
+SEED_STRIDE x r (repeat 0 is the controller's own seed). The user's choice: 4
+(200 candidates per bucket); the ``limited-*-2026-12-16`` runs used 1."""
+DRAW_ATTEMPTS = 100_000
+"""``random_draw``: draws of one size k before that size is given up and a
+new k is drawn (only when no new feasible set of size k is left to find)."""
 SEED_STRIDE = 1000
 RANDOM_WEIGHTS = (-1.0, 1.0)
 """Range of the random-sign change weights (``random_*`` methods)."""
@@ -177,13 +190,15 @@ def random_sign_pool(
     links: tuple,
     config: cand.CandidateConfig,
     changes: int | None = None,
+    max_changes: int | None = None,
 ) -> Pool:
     """The MILP over ``links`` with random-sign change weights and no MLU term.
 
     The loop of ``candidates.generate`` (K candidates or T_opt, no-good cuts,
     G_0 excluded) with a different objective: sum_e w_e [e changes], w_e ~
     U(RANDOM_WEIGHTS) drawn afresh before every solve. With ``changes``,
-    only topologies with exactly that many links changed (``bucketed``).
+    only topologies with exactly that many links changed (``bucketed``);
+    with ``max_changes``, at most that many (``random_sign``).
     """
     started = time.perf_counter()
     capacities = cand.link_capacities(state.original, links)
@@ -211,12 +226,16 @@ def random_sign_pool(
         highs.addRow(low, math.inf, nonzero.size, x_cols[nonzero], coeffs[nonzero])
 
     exclude(current)
+    # [e changes] is 1 - x_e for a current link and x_e for another, so the
+    # number of changes is sum over new links of x_e - sum over current links
+    # of x_e + |current|.
+    coeffs = np.array([-1.0 if e in current else 1.0 for e in links])
+    base = sum(e in current for e in links)
     if changes is not None:
-        # [e changes] is 1 - x_e for a current link and x_e for another, so
-        # sum over new links of x_e - sum over current links of x_e = k - |current|.
-        coeffs = np.array([-1.0 if e in current else 1.0 for e in links])
-        level = float(changes - sum(e in current for e in links))
+        level = float(changes - base)
         highs.addRow(level, level, len(links), x_cols, coeffs)
+    if max_changes is not None:
+        highs.addRow(-math.inf, float(max_changes - base), len(links), x_cols, coeffs)
     found: list[cand.Candidate] = []
     status, solves = "time_limit", 0
     while len(found) < config.pool_size:
@@ -269,9 +288,104 @@ def link_space(state: State, tau: str, space: str) -> tuple:
     )
 
 
+def random_draw_pool(
+    state: State,
+    links: tuple,
+    config: cand.CandidateConfig,
+    max_changes: int,
+) -> Pool:
+    """K uniform random candidates: size k ~ U{1..max_changes}, then k changes.
+
+    See ``random_draw`` in the module docstring. Cheap checks (no net link
+    loss, transponders, connectivity) run first; the flow LP only on what
+    passes them.
+    """
+    started = time.perf_counter()
+    rng = np.random.default_rng(config.seed)
+    capacities = cand.link_capacities(state.original, links)
+    current = frozenset(edge_key(u, v) for u, v in state.original.edges)
+    txp = cand.transponders(state.original, config)
+    min_links = len(current) if config.keep_link_count else 0
+    universe = sorted(current) + sorted(set(links) - current)
+    model = cand._Model(
+        current,
+        links,
+        capacities,
+        txp,
+        state.benign,
+        config.u_max,
+        min_links=min_links,
+    )
+    # Feasibility only: with the links fixed the flow part is a linear program.
+    model.lp.integrality_ = [highspy.HighsVarType.kContinuous] * model.n_cols
+    highs = highspy.Highs()
+    highs.setOptionValue("output_flag", False)
+    highs.passModel(model.lp)
+    n_x = len(links)
+    x_cols = np.arange(n_x, dtype=np.int32)
+
+    def feasible(selected: frozenset) -> bool:
+        if len(selected) < min_links:
+            return False
+        degree: dict = {}
+        for u, v in selected:
+            degree[u] = degree.get(u, 0) + 1
+            degree[v] = degree.get(v, 0) + 1
+        if any(n > txp[v] for v, n in degree.items()):
+            return False
+        if not nx.is_connected(
+            cand.build_topology(state.original, selected, capacities)
+        ):
+            return False
+        x = np.array([1.0 if e in selected else 0.0 for e in links])
+        highs.changeColsBounds(n_x, x_cols, x, x)
+        highs.run()
+        return highs.getModelStatus() == highspy.HighsModelStatus.kOptimal
+
+    found: list[cand.Candidate] = []
+    seen: set = {current}
+    attempts, status = 0, "time_limit"
+    while len(found) < config.pool_size:
+        if time.perf_counter() - started > config.time_limit:
+            break
+        k = int(rng.integers(1, max_changes + 1))
+        for _ in range(DRAW_ATTEMPTS):
+            if time.perf_counter() - started > config.time_limit:
+                break
+            attempts += 1
+            picks = rng.choice(len(universe), size=k, replace=False)
+            changed = {universe[i] for i in picks}
+            selected = frozenset((current - changed) | (changed - current))
+            if selected in seen:
+                continue
+            seen.add(selected)
+            if not feasible(selected):
+                continue
+            graph = cand.build_topology(state.original, selected, capacities)
+            found.append(
+                cand.Candidate(
+                    links=selected,
+                    added=selected - current,
+                    dropped=current - selected,
+                    milp_mlu=math.nan,
+                    objective=math.nan,
+                    solve_index=attempts,
+                    proven_optimal=False,
+                    topology_id=cand.compute_topology_id(graph),
+                )
+            )
+            break
+    else:
+        status = "pool_full"
+    return Pool(
+        tuple(found), status, attempts, time.perf_counter() - started, len(links)
+    )
+
+
 def random_pool(state: State, tau: str, repeat: int, space: str, bucket) -> Pool:
-    return random_sign_pool(
-        state, link_space(state, tau, space), _pool_config(tau, repeat)
+    """``random_draw``; ``bucket`` carries the largest size allowed (``main``)."""
+    return random_draw_pool(
+        state, link_space(state, tau, space), _pool_config(tau, repeat), bucket
     )
 
 
@@ -301,7 +415,7 @@ METHODS = {
             "doppler",
             lambda state, tau, repeat, space, bucket: doppler_pool(state, tau, repeat),
         ),
-        Method("random_sign", random_pool),
+        Method("random_draw", random_pool),
         Method("bucketed", bucketed_pool, bucketed=True),
     )
 }
@@ -451,7 +565,13 @@ def main() -> None:
     parser.add_argument("--methods", nargs="+", default=list(METHODS))
     parser.add_argument("--space", choices=SPACES, default="local")
     parser.add_argument("--buckets", nargs="+", type=int, default=list(BUCKETS))
+    parser.add_argument(
+        "--random-max-changes",
+        type=int,
+        help="most links random_draw may change (default: the largest bucket)",
+    )
     args = parser.parse_args()
+    random_max = args.random_max_changes or max(args.buckets)
     taus = tuple(defenders())
 
     started = time.perf_counter()
@@ -466,6 +586,7 @@ def main() -> None:
             "methods": args.methods,
             "space": args.space,
             "buckets": args.buckets,
+            "random_max_changes": random_max,
             "repeats": args.repeats,
             "seed_stride": SEED_STRIDE,
             "random_weights": RANDOM_WEIGHTS,
@@ -490,7 +611,13 @@ def main() -> None:
         for method in args.methods
         for tau in taus
         for repeat in range(args.repeats)
-        for bucket in (args.buckets if METHODS[method].bucketed else [None])
+        for bucket in (
+            args.buckets
+            if METHODS[method].bucketed
+            else [random_max]
+            if method == "random_draw"
+            else [None]
+        )
     ]
     with ProcessPoolExecutor(
         max_workers=max(1, min(args.jobs, len(tasks), (os.cpu_count() or 2) // 2)),
@@ -523,11 +650,14 @@ def main() -> None:
 
     rows, pool_rows = [], []
     for (method, tau, repeat, space, bucket), pool in pools.items():
+        limit = bucket if method == "random_draw" else None
+        bucket = bucket if METHODS[method].bucketed else None
         pool_rows.append(
             {
                 "method": method,
                 "space": "local" if method == "doppler" else space,
                 "bucket": bucket,
+                "max_changes": limit,
                 "tau": tau,
                 "repeat": repeat,
                 "status": pool.status,
